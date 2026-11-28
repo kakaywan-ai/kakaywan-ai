@@ -1,0 +1,20 @@
+Decibel
+* [TEST Doc, Section 1] Decibel refers to the unit of sound energy used to express volume (made-up test text).
+
+Waste bins
+* [TEST Doc, Section 2] Households use a green bin for biodegradable waste (made-up test rule).
+  Blue bin: recyclable waste (made-up test rule)
+  Grey bin: residual waste (made-up test rule)
+
+Tree planting
+* [TEST Doc, Section 3] Volunteers register before the tree planting day (made-up test rule).
+
+Tree planting (continued)
+* [TEST Doc, Section 3] Seedlings are provided by the test office (made-up test rule).
+
+Open burning
+* [TEST Doc, Section 4] Open burning means the destruction of wastes by direct exposure to fire (made-up test text).
+
+Graffiti
+* [TEST Ordinance, Section 5] Selling graffiti materials to minors is prohibited (made-up test rule).
+* [TEST Ordinance, Section 6] A person violating the graffiti rules shall pay a fine of P1,000 to P5,000 (made-up test penalty).
