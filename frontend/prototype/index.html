@@ -542,13 +542,6 @@
     .message-content table { width: 100%; border-collapse: collapse; font-size: .92em; }
     .message-content th, .message-content td { padding: 7px 9px; border: 1px solid var(--line); text-align: left; vertical-align: top; }
     .message-content th { background: var(--surface-2); }
-    .grounding {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      color: var(--leaf);
-      font-size: calc(12px * var(--text-scale));
-    }
     .source-toggle {
       border: 0;
       background: transparent;
@@ -1366,16 +1359,6 @@
       block.appendChild(time);
 
       if (message.role === "assistant") {
-        const tools = document.createElement("div");
-        tools.className = "answer-tools";
-        if (message.grounded) {
-          const grounding = document.createElement("span");
-          grounding.className = "grounding";
-          grounding.textContent = "Grounded in approved records";
-          tools.appendChild(grounding);
-          block.appendChild(tools);
-        }
-
         const actions = document.createElement("div");
         actions.className = "answer-actions";
         const createAction = (label, icon, pressed) => {
@@ -1455,11 +1438,11 @@
       if (settings.autoScroll) messages.scrollTop = messages.scrollHeight;
     }
 
-    async function requestAnswer(question) {
+    async function requestAnswer(question, context) {
       const response = await fetch("/api/chat", {
         method: "POST",
         headers: {"Content-Type":"application/json"},
-        body: JSON.stringify({message: question})
+        body: JSON.stringify({message: question, context})
       });
       const body = await response.text();
       let data;
@@ -1493,6 +1476,11 @@
 
       let conversation = getConversation();
       if (!conversation) conversation = createConversation(question);
+      const userQuestions = [...conversation.messages].reverse()
+        .filter(message => message.role === "user");
+      const previousQuestion = userQuestions.find(message =>
+        !/^\s*(?:what|how)\s+about\b/i.test(message.text)
+      )?.text || userQuestions[0]?.text || "";
       enterChat();
       document.getElementById("conversationTitle").textContent = conversation.title;
 
@@ -1501,7 +1489,7 @@
       renderHistory();
 
       try {
-        const data = await requestAnswer(question);
+        const data = await requestAnswer(question, previousQuestion);
         document.getElementById("loadingRow")?.remove();
         appendMessage({
           role:"assistant",
@@ -1584,22 +1572,30 @@
         }
         const heading = line.match(/^(#{1,3})\s+(.+)$/);
         const bullet = line.match(/^\s*[-*]\s+(.+)$/);
-        const numbered = line.match(/^\s*\d+[.)]\s+(.+)$/);
+        const numbered = line.match(/^\s*(?:(\d+)[.),]\s+|(\d{1,2})[.)])(.+)$/);
+        const lettered = line.match(/^\s*([a-z])[.)]\s+(.+)$/i);
         if (heading) {
           flushParagraph();
           closeList();
           const element = document.createElement(heading[1].length === 1 ? "h2" : "h3");
           appendInline(element, heading[2]);
           container.appendChild(element);
-        } else if (bullet || numbered) {
+        } else if (bullet || numbered || lettered) {
           flushParagraph();
-          const expected = numbered ? "ol" : "ul";
-          if (!list || list.tagName.toLowerCase() !== expected) {
+          const marker = bullet ? "bullet" : lettered ? "letter" : "number";
+          const expected = marker === "bullet" ? "ul" : "ol";
+          if (!list || list.tagName.toLowerCase() !== expected || list.dataset.marker !== marker) {
             closeList();
             list = document.createElement(expected);
+            list.dataset.marker = marker;
+            if (numbered) list.start = Number(numbered[1] || numbered[2]);
+            if (lettered) {
+              list.type = lettered[1] === lettered[1].toUpperCase() ? "A" : "a";
+              list.start = lettered[1].toLowerCase().charCodeAt(0) - 96;
+            }
           }
           const item = document.createElement("li");
-          appendInline(item, (bullet || numbered)[1]);
+          appendInline(item, bullet ? bullet[1] : numbered ? numbered[3] : lettered[2]);
           list.appendChild(item);
         } else if (!line.trim()) {
           flushParagraph();
