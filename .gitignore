@@ -45,3 +45,6 @@ build/
 .DS_Store
 Thumbs.db
 desktop.ini
+data/processed.txt
+data/processed_organized.txt
+data/knowledge_base.json
