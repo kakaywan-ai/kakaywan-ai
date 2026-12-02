@@ -5,11 +5,15 @@ The tests on the real data/processed.txt run only when that file is present.
 """
 import json
 import tempfile
+import threading
 import unittest
+from http.server import ThreadingHTTPServer
 from pathlib import Path
+from urllib.request import Request, urlopen
+from unittest.mock import patch
 
 from kordi import build_kb
-from kordi.chatbot import FALLBACK, OUT_OF_SCOPE, SELF_HARM_REPLY, Kordi
+from kordi.chatbot import FALLBACK, OUT_OF_SCOPE, SELF_HARM_REPLY, Answer, Kordi
 from kordi.search import stem, tokenize
 from kordi import web
 
@@ -163,6 +167,40 @@ class WebTests(unittest.TestCase):
         r = web.chat("What is the capital of France?", self.bot)
         self.assertEqual((r["sources"], r["grounded"]), ([], False))
 
+    def test_unmatched_project_question_returns_predefined_fallback(self):
+        response = web.chat("What about in homes?", self.bot)
+        self.assertTrue(response["answer"].startswith(FALLBACK))
+        self.assertEqual((response["sources"], response["grounded"]), ([], False))
+
+    def test_retrieved_passage_is_returned_without_reformatting(self):
+        entry = next(e for e in self.bot.entries if e.topic == "Waste bins")
+        with patch.object(self.bot, "ask_many", return_value=[Answer(entries=[entry])]):
+            response = web.chat("List the waste bins", self.bot)
+        self.assertEqual(response["answer"], entry.text)
+
+    def test_chat_endpoint_accepts_question_and_returns_exact_answer(self):
+        server = ThreadingHTTPServer(("127.0.0.1", 0), web.KordiRequestHandler)
+        thread = threading.Thread(target=server.serve_forever)
+        thread.start()
+        try:
+            question = "What is a decibel?"
+            request = Request(
+                f"http://127.0.0.1:{server.server_port}/api/chat",
+                data=json.dumps({"message": question}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with patch.object(web, "get_bot", return_value=self.bot):
+                with urlopen(request) as response:
+                    payload = json.load(response)
+            expected = self.bot.ask(question).entries[0].text
+            self.assertEqual(payload["answer"], expected)
+            self.assertTrue(payload["grounded"])
+        finally:
+            server.shutdown()
+            thread.join()
+            server.server_close()
+
     def test_greeting_is_conversational_and_not_grounded(self):
         r = web.chat("hi", self.bot)
         self.assertIn("Hi! I'm Kordi.", r["answer"])
@@ -171,6 +209,14 @@ class WebTests(unittest.TestCase):
     def test_grounding_badge_is_not_rendered_in_the_chat_ui(self):
         frontend = HERE.parent / "frontend" / "prototype" / "index.html"
         self.assertNotIn("Grounded in approved records", frontend.read_text(encoding="utf-8"))
+
+    def test_chat_ui_displays_answer_text_without_markdown_rewriting(self):
+        frontend = HERE.parent / "frontend" / "prototype" / "index.html"
+        source = frontend.read_text(encoding="utf-8")
+        self.assertIn("bubble.textContent = message.text;", source)
+        self.assertIn("content.textContent = reply.text;", source)
+        self.assertIn("white-space: pre-wrap;", source)
+        self.assertNotIn("renderMarkdown(", source)
 
 
 class MultiQuestionTests(unittest.TestCase):
@@ -350,8 +396,8 @@ class RealDataTests(unittest.TestCase):
         self.assertFalse(answer.sections)
         self.assertIn("The parks include Burnham Park", answer.entries[0].text)
         self.assertNotIn("Chairperson:", answer.entries[0].text)
-        formatted = web.chat("What are the parks in Baguio?", bot)["answer"]
-        self.assertIn("The parks include:\n- Burnham Park\n- Wright Park", formatted)
+        response = web.chat("What are the parks in Baguio?", bot)["answer"]
+        self.assertEqual(response, answer.entries[0].text)
 
     def test_broad_waste_question_uses_a_citywide_source(self):
         bot = Kordi(kb_path=Path(tempfile.mkdtemp()) / "kb.json", source_path=REAL)
@@ -369,9 +415,8 @@ class RealDataTests(unittest.TestCase):
         )
         self.assertTrue(result["grounded"])
         self.assertIn("residents are mandated to segregate their wastes at source", result["answer"].lower())
-        self.assertIn("food waste shall be placed in covered cans or pails", result["answer"].lower())
-        self.assertIn("no segregation-no collection", result["answer"].lower())
-        self.assertNotIn("commercial areas", result["answer"].lower())
+        retrieved = bot.ask("What about in homes?", context="What does Baguio do with their waste?")
+        self.assertEqual(result["answer"], retrieved.entries[0].text)
 
     def test_climate_question_does_not_return_document_title_metadata(self):
         bot = Kordi(kb_path=Path(tempfile.mkdtemp()) / "kb.json", source_path=REAL)
