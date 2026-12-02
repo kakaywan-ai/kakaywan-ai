@@ -2,201 +2,229 @@
 
 **A Grounded RAG Chatbot for Baguio City Eco-Literacy and Climate Action**
 
-Project Kakaywán AI is a University of Baguio School of Information Technology project. Its assistant, **Kordi**, is intended to help users find information about Baguio City's environment, waste management, parks, trees, watersheds, and climate action.
+Project Kakaywán AI is a University of Baguio School of Information Technology project. Its assistant, **Kordi**, helps users access information about Baguio City's environment, waste management, parks, trees, watersheds, and climate action.
 
-Kordi uses Retrieval-Augmented Generation (RAG): the system retrieves relevant passages from an approved collection of official documents and supplies those passages to a language model when answering. The goal is to make answers traceable to sources, not to claim that an AI model can never hallucinate.
+Kordi uses a model-free, dictionary-based Retrieval-Augmented Generation (RAG) approach. It retrieves relevant information from approved source documents and returns the corresponding stored text without requiring an LLM to generate or rewrite answers.
 
-## Project status
+## Project Status
 
-The repository includes a local RAG pipeline, text ingestion, a standard-library
-HTTP server for the frontend, and a local Ollama client. Use an approved text
-source, build its ChromaDB index, and evaluate retrieval and answer grounding
-before relying on the chatbot.
+The project currently uses a Python-based retrieval system with a structured knowledge base, keyword matching, and BM25 search.
 
-## Core goals
+The system is designed to retrieve relevant passages from approved environmental documents and provide responses based on the stored source content.
 
-- Build a curated knowledge base from documents that the team is authorized to use.
-- Retrieve relevant passages for each user question.
-- Show the indexed source document.
-- Return a clear fallback when the retrieved evidence is missing, weak, or insufficient.
-- Keep the system privacy-conscious and exclude citizen complaint logs and personal records.
-- Make the interface accessible to both residents and visitors.
+## Core Goals
 
-**Important limitation:** prompts and RAG do not guarantee hallucination-free output. The team must implement retrieval sufficiency checks, source attribution, fallback behavior, testing, and human review.
+- Build a curated knowledge base from approved and authorized documents.
+- Organize information into searchable dictionary entries.
+- Support possible questions and relevant trigger words.
+- Retrieve relevant passages using keyword matching and BM25.
+- Preserve the original wording of retrieved source passages.
+- Provide a predefined fallback when no relevant information is found.
+- Maintain source traceability for retrieved information.
+- Support environmental literacy and climate action in Baguio City.
 
-## Technology
+## System Architecture
 
-| Layer | Tools |
+Kordi follows a dictionary-based retrieval workflow:
+
+1. The user submits a question through the frontend.
+2. The backend receives and processes the question.
+3. The retrieval engine searches the knowledge base using keyword matching and BM25.
+4. The system identifies the most relevant dictionary entry or source passage.
+5. The original stored text is returned as the answer.
+6. If no relevant entry is found, the system provides a predefined fallback response.
+
+The system does not require an LLM, pretrained language model, embeddings, or model fine-tuning to retrieve and return answers.
+
+## Technology Stack
+
+| Layer | Technology |
 |---|---|
-| Local frontend server | Python standard-library HTTP server (no FastAPI) |
-| Local model serving | Ollama |
-| Candidate language models | Gemma 3 and Llama 3 variants, selected after hardware and quality tests |
-| Embeddings | Ollama (`nomic-embed-text` by default) |
-| Vector store | ChromaDB |
-| Data input | Approved, cleaned UTF-8 text at `data/processed.txt` |
-| Frontend | Existing HTML/CSS/JavaScript prototype initially; framework decision to be confirmed by the team |
-| Testing | pytest and local HTTP/RAG tests |
+| Backend | Python |
+| HTTP Server | Python Standard Library |
+| Retrieval | BM25 and keyword matching |
+| Knowledge Base | Structured JSON dictionary |
+| Text Processing | Python standard-library utilities |
+| Frontend | HTML, CSS, and JavaScript |
+| Testing | Python unittest |
+| Version Control | Git and GitHub |
 
-The team must record the exact versions that are tested together. Do not assume every package version is compatible.
-
-## Repository map
+## Repository Structure
 
 ```text
 kakaywan-ai/
-├── api/                 Standard-library local HTTP server for the frontend
 ├── data/
-│   ├── SOURCES.md       Register of approved sources
-│   └── processed.txt    Local, cleaned text file (git-ignored; add it yourself)
-├── docs/                Public technical documentation
-├── eval/                Test questions, metrics, and results
+│   ├── README.md
+│   └── SOURCES.md
+├── docs/
+│   ├── API_CONTRACT.md
+│   ├── ARCHITECTURE.md
+│   └── setup/
+├── eval/
+│   ├── questions.txt
+│   └── run_eval.py
 ├── frontend/
-│   └── prototype/       Initial clickable forest UI
-├── ingest/              Text loading and chunking
-├── rag/                 Embeddings, retrieval, grounding, and guardrails
-├── .github/             Issue and pull-request templates
-├── CONTRIBUTING.md      Git workflow and collaboration rules
-└── TASKS.md             Roles, deliverables, and project schedule
+│   ├── assets/
+│   └── prototype/
+├── kordi/
+│   ├── __init__.py
+│   ├── __main__.py
+│   ├── build_kb.py
+│   ├── categories.py
+│   ├── chatbot.py
+│   ├── organize.py
+│   ├── search.py
+│   └── web.py
+├── tests/
+│   ├── fixture_processed.txt
+│   └── test_kordi.py
+├── .github/
+├── CONTRIBUTING.md
+├── README.md
+├── TASKS.md
+└── requirements.txt
 ```
 
-## Quick start
+*Note: This is a representative project structure. Some directories may contain additional files.*
 
-1. Install Git and a supported Python version agreed by the team.
-2. Install Ollama from [ollama.com](https://ollama.com).
-3. Clone the repository:
+## Quick Start
+
+### Requirements
+
+- Git
+- Python 3
+- A local copy of the project repository
+
+### 1. Clone the repository
 
 ```bash
-git clone https://github.com/<organization>/kakaywan-ai.git
+git clone https://github.com/kakaywan-ai/kakaywan-ai.git
 cd kakaywan-ai
 ```
 
-4. Create and activate a virtual environment:
+### 2. Run Kordi
 
 ```bash
-python -m venv .venv
+python -m kordi.web
 ```
 
-Windows PowerShell:
+### 3. Open the application
 
-```powershell
-.venv\Scripts\Activate.ps1
-```
+Open the following address in your browser:
 
-macOS/Linux:
+`http://127.0.0.1:8000`
 
-```bash
-source .venv/bin/activate
-```
+### 4. Health Check
 
-5. Install the current dependencies:
+Visit:
 
-```bash
-python -m pip install --upgrade pip
-pip install -r requirements.txt
-```
+`http://127.0.0.1:8000/api/health`
 
-6. Place the approved, cleaned UTF-8 text at `data/processed.txt`. This is the
-only chatbot data file; the Ollama Lab Guide is reference material, not data.
-Pull the chat and embedding models, then build the local RAG index and start
-the frontend server:
+## Knowledge Base
 
-```powershell
-ollama pull gemma3:4b
-ollama pull nomic-embed-text
-python -m ingest.ingest --source data/processed.txt --reset
-python -m api.main
-```
+Kordi uses a structured knowledge base built from approved source documents.
 
-Open `http://127.0.0.1:8000`. The frontend sends each question to the local
-server, which runs the safety check, Chroma retrieval, evidence threshold, and
-Ollama generation. The answer model gets only retrieved passages; unsupported
-questions receive the fallback.
+The knowledge base contains organized entries that can include:
 
-7. Check available model and hardware capacity before downloading a model. For a lightweight chat-model test:
+- Entry identifiers
+- Topics and categories
+- Original document passages
+- Source references
+- Section information
 
-```bash
-ollama pull gemma3:1b
-ollama run gemma3:1b
-```
+The dictionary can be extended with explicitly defined possible questions and trigger words to improve question matching and retrieval coverage. These additions must map to existing source entries and must not modify the original answer text.
 
-Model availability and hardware requirements can change. The team should compare candidate models on the actual development machines before choosing the final model.
+The dictionary builder is responsible for constructing the knowledge base from the prepared source text.
 
-## Team and role ownership
+## Answer Integrity
 
-| Member | Role |
-|---|---|
-| Colleen Jose | System Architect and Integration Lead |
-| Jerlyn Jyd M. Cortez | Ollama and LLM Lead |
-| Theo U. Acosta | RAG Pipeline and Guardrails Lead | 
-| Isaac A. Bagsangi | Knowledge Base and Data Lead |
-| Karl Angelo B. Marteja | Frontend and API Lead |
+Kordi follows these response principles:
 
-See [`TASKS.md`](TASKS.md) for detailed responsibilities, handoffs, learning requirements, and the two-week plan. See [`CONTRIBUTING.md`](CONTRIBUTING.md) before making changes.
+- Retrieved source text must retain its original wording.
+- Answers must not be paraphrased or rewritten.
+- Grammar correction must not be applied to source passages.
+- Unsupported information must not be added.
+- Retrieved information should remain traceable to its source.
+- Unmatched questions should receive a predefined fallback response.
 
-## Data, privacy, and public-repository rules
+## API Contract
 
-This repository is public. **Public code does not mean every project document is approved for public release.**
-
-- Commit only code and technical documentation that the team is authorized to publish.
-- Keep original CEPMO files, correspondence, signed approvals, internal meeting notes, and any non-public materials in the team's restricted storage.
-- Do not commit citizen complaint logs, resident records, personal data, credentials, API keys, `.env` files, model weights, or local vector database files.
-- Record source provenance and permission status in `data/SOURCES.md`.
-- Do not redistribute official documents unless their publication or redistribution permission is clear.
-- If permission is uncertain, do not upload the file. Ask the team leader and verify with the issuing office.
-
-The project is designed to minimize personal-data use. This README is not a legal determination or a certification of compliance with RA 10173; the team must follow applicable institutional guidance and confirm its actual data-handling practices.
-
-## API contract
-
-The standard-library local server exposes the frontend's chat contract:
+The backend exposes a local chat endpoint:
 
 `POST /api/chat`
 
-Request:
+Example request:
 
 ```json
 {
-  "message": "What does the city say about watershed protection?"
+  "message": "What is waste segregation?"
 }
 ```
 
-Response when sufficient evidence is retrieved:
+The response contains the retrieved answer and its available source information.
 
-```json
-{
-  "answer": "Answer grounded in the retrieved official passages.",
-  "sources": [
-    {
-      "document": "Document title"
-    }
-  ],
-  "grounded": true
-}
+Refer to [docs/API_CONTRACT.md](docs/API_CONTRACT.md) for the current API contract.
+
+## Testing
+
+Run the automated test suite using:
+
+```bash
+python -m unittest discover -s tests -v
 ```
 
-Response when evidence is insufficient:
+Testing should cover:
 
-```json
-{
-  "answer": "I couldn't find supporting information for that in the sources currently available. Try rephrasing it or asking about a topic covered by the sources.",
-  "sources": [],
-  "grounded": false
-}
-```
+- Dictionary construction
+- Keyword matching
+- BM25 retrieval
+- Question variations
+- Exact answer preservation
+- Source traceability
+- Unmatched questions
+- Follow-up question handling
 
-Do not set `grounded: true` merely because the language model says it used sources; it must reflect the backend's retrieval checks.
+Tests requiring actual processed source documents must be run with the approved project data available.
 
-## Evaluation expectations
+## Evaluation Expectations
 
-Test at least these categories:
+Kordi should be evaluated using questions that reflect actual user interactions and the available knowledge base.
 
-- Answerable questions with clear supporting passages.
-- Unanswerable questions outside the approved documents.
-- Ambiguous questions that need clarification.
-- Adversarial or prompt-injection questions.
-- Questions where multiple sources conflict or have different dates.
+Testing should include:
 
-Measure retrieval quality, source correctness, answer faithfulness, fallback behavior, response time, and usability. Keep test data free of personal information.
+- Answerable questions with relevant supporting passages.
+- Alternative questions using different trigger words.
+- Unanswerable questions outside approved sources.
+- Ambiguous questions requiring clarification.
+- Follow-up questions.
+- Questions involving multiple relevant source passages.
 
-## License and attribution
+Evaluation should consider retrieval accuracy, source correctness, exact answer preservation, fallback behavior, and response consistency.
 
-No open-source license has been selected yet. Until the team agrees on a license and checks third-party assets and dependencies, do not add a license file or imply that the repository is available for unrestricted reuse.
+All evaluation results should be documented, including failed and skipped test cases.
+
+## Team and Responsibilities
+
+| Member | Responsibility |
+|---|---|
+| Colleen Jose | System Architecture and Integration |
+| Jerlyn Jyd M. Cortez | Testing and Validation |
+| Theo U. Acosta | Knowledge Base and Dictionary |
+| Isaac A. Bagsangi | Retrieval and Exact Answer Integrity |
+| Karl Angelo B. Marteja | Frontend and API Integration |
+
+## Data, Privacy, and Source Management
+
+This repository is public. Public code does not mean every project document is approved for public distribution.
+
+- Use only approved project sources.
+- Keep private and restricted documents in authorized storage.
+- Do not commit personal information, credentials, API keys, or confidential records.
+- Maintain source references and permission information in `data/SOURCES.md`.
+- Verify redistribution permissions before publishing source documents.
+
+## License and Attribution
+
+No open-source license has been selected for this project yet.
+
+Until the team agrees on a license and verifies third-party assets and dependencies, the repository should not imply unrestricted permission to reuse or redistribute its contents
