@@ -13,7 +13,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from .chatbot import MAX_QUESTION_CHARS, Kordi
+from .chatbot import MAX_QUESTION_CHARS, Answer, Kordi
 
 ROOT = Path(__file__).resolve().parent.parent
 FRONTEND = ROOT / "frontend" / "prototype"
@@ -42,28 +42,26 @@ def chat(message: str, bot: Kordi | None = None, context: str | None = None) -> 
     The reply has the shape the frontend expects: answer, sources, grounded."""
     bot = bot or get_bot()
     answers = bot.ask_many(message, context=context)
+
+    def passage_text(answer: Answer) -> str:
+        entries = answer.entries if answer.sections else answer.entries[:1]
+        return "\n\n".join(entry.text for entry in entries)
+
     if len(answers) == 1:
         a = answers[0]
         if not a.found:
             return {"answer": a.message, "sources": [], "grounded": False}
         if a.sections:
-            body = "\n\n".join(f"{e.category}:\n{e.text}" for e in a.entries)
             sources = [{"document": source_label(bot, e)} for e in a.entries]
-            return {"answer": f"{a.entries[0].topic}\n\n{body}", "sources": sources if SHOW_SOURCES else [], "grounded": True}
+            return {"answer": passage_text(a), "sources": sources if SHOW_SOURCES else [], "grounded": True}
         best, *related = a.entries
-        answer = bot.format_contextual_answer(a.question, a.entries)
-        if answer is None:
-            answer = bot.format_list_answer(a.question, best.text)
         sources = [{"document": source_label(bot, best)}]
         sources += [{"document": source_label(bot, e, related=True)} for e in related]
-        return {"answer": answer, "sources": sources if SHOW_SOURCES else [], "grounded": True}
+        return {"answer": best.text, "sources": sources if SHOW_SOURCES else [], "grounded": True}
     blocks, sources = [], []
     for n, a in enumerate(answers, 1):
         if a.found:
-            text = bot.format_contextual_answer(a.question, a.entries)
-            if text is None:
-                text = bot.format_list_answer(a.question, a.entries[0].text)
-            blocks.append(f"{n}. {a.question}\n{text}")
+            blocks.append(f"{n}. {a.question}\n{passage_text(a)}")
             sources.append({"document": f"{n}. " + source_label(bot, a.entries[0])})
         else:
             blocks.append(f"{n}. {a.question}\n{a.message}")

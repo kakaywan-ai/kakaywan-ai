@@ -18,7 +18,7 @@ Successful grounded response:
 
 ```json
 {
-  "answer": "Answer based on retrieved approved document passages.",
+  "answer": "The exact retrieved passage text, including its original line breaks.",
   "sources": [
     {
       "document": "processed"
@@ -41,10 +41,11 @@ Insufficient evidence response:
 ## Contract rules
 
 - `message` is required and must not be empty.
+- `context` is optional and must be a string; the frontend uses it for follow-up questions.
+- The backend returns retrieved dictionary text without paraphrasing or list/contextual reformatting.
+- The frontend displays `answer` as text, preserving line breaks and literal list markers.
 - `sources` must refer to actual retrieved passages.
-- Return only the source document recorded in the index.
-- `grounded` is assigned by backend validation, not copied from model-generated text.
-- If the system cannot establish sufficient evidence, return the fallback.
-- `mode` is optional and must be a string.
-- Invalid JSON returns 400; invalid messages return 422; oversized request bodies return 413; unavailable Ollama or invalid safety-classifier output returns 503.
-- Messages are limited by `MAX_MESSAGE_CHARS` (500 by default).
+- The `grounded` flag is true only when dictionary entries were retrieved.
+- If no supporting entry is retrieved, return the predefined fallback with `grounded: false` and no sources.
+- Invalid JSON returns 400; invalid or empty messages and non-string context return 422; oversized request bodies return 413.
+- Messages and context are limited by `MAX_QUESTION_CHARS` (500 characters).
