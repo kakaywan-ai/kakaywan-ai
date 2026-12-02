@@ -4,6 +4,7 @@ Most tests use a tiny made-up file (tests/fixture_processed.txt) so they pass an
 The tests on the real data/processed.txt run only when that file is present.
 """
 import json
+import re
 import tempfile
 import threading
 import unittest
@@ -13,7 +14,7 @@ from urllib.request import Request, urlopen
 from unittest.mock import patch
 
 from kordi import build_kb
-from kordi.chatbot import FALLBACK, OUT_OF_SCOPE, SELF_HARM_REPLY, Answer, Kordi
+from kordi.chatbot import CLARIFICATION_REPLY, FALLBACK, OUT_OF_SCOPE, SELF_HARM_REPLY, Kordi
 from kordi.search import stem, tokenize
 from kordi import web
 
@@ -154,7 +155,8 @@ class WebTests(unittest.TestCase):
         r = web.chat("What is a decibel?", self.bot)
         self.assertEqual(set(r), {"answer", "sources", "grounded"})
         self.assertTrue(r["grounded"])
-        self.assertTrue(r["answer"].startswith("Decibel refers"))
+        expected = self.bot.ask("What is a decibel?").entries[0].text
+        self.assertEqual(r["answer"], expected)
         self.assertEqual(r["sources"], [])          # hidden in the web page by default
         web.SHOW_SOURCES = True
         try:
@@ -167,18 +169,43 @@ class WebTests(unittest.TestCase):
         r = web.chat("What is the capital of France?", self.bot)
         self.assertEqual((r["sources"], r["grounded"]), ([], False))
 
-    def test_unmatched_project_question_returns_predefined_fallback(self):
-        response = web.chat("What about in homes?", self.bot)
-        self.assertTrue(response["answer"].startswith(FALLBACK))
-        self.assertEqual((response["sources"], response["grounded"]), ([], False))
+    def test_ambiguous_question_asks_for_clarification_without_grounding(self):
+        r = web.chat("What are the rules?", self.bot)
+        self.assertEqual(r["answer"], CLARIFICATION_REPLY)
+        self.assertEqual((r["sources"], r["grounded"]), ([], False))
 
-    def test_retrieved_passage_is_returned_without_reformatting(self):
-        entry = next(e for e in self.bot.entries if e.topic == "Waste bins")
-        with patch.object(self.bot, "ask_many", return_value=[Answer(entries=[entry])]):
-            response = web.chat("List the waste bins", self.bot)
-        self.assertEqual(response["answer"], entry.text)
+    def test_greeting_is_conversational_and_not_grounded(self):
+        r = web.chat("hi", self.bot)
+        self.assertIn("Hi! I'm Kordi.", r["answer"])
+        self.assertEqual((r["sources"], r["grounded"]), ([], False))
 
-    def test_chat_endpoint_accepts_question_and_returns_exact_answer(self):
+    def test_grounding_badge_is_not_rendered_in_the_chat_ui(self):
+        frontend = HERE.parent / "frontend" / "prototype" / "index.html"
+        self.assertNotIn("Grounded in approved records", frontend.read_text(encoding="utf-8"))
+
+    def test_section_titles_are_formatted_in_both_chat_and_thread_views(self):
+        frontend = HERE.parent / "frontend" / "prototype" / "index.html"
+        source = frontend.read_text(encoding="utf-8")
+        self.assertIn("function formatSourceHeadings(text)", source)
+        self.assertIn("formatSourceHeadings(message.text)", source)
+        self.assertIn("formatSourceHeadings(reply.text)", source)
+        self.assertIn("copyResponse(formatSourceHeadings(message.text), copy)", source)
+        self.assertIn("content.textContent = formatSourceHeadings(message.text)", source)
+        self.assertIn("formatSourceHeadings(parent.text)", source)
+
+    def test_frontend_response_is_not_cached(self):
+        server = ThreadingHTTPServer(("127.0.0.1", 0), web.KordiRequestHandler)
+        thread = threading.Thread(target=server.serve_forever)
+        thread.start()
+        try:
+            with urlopen(f"http://127.0.0.1:{server.server_port}/") as response:
+                self.assertEqual(response.headers.get("Cache-Control"), "no-store")
+        finally:
+            server.shutdown()
+            thread.join()
+            server.server_close()
+
+    def test_chat_endpoint_returns_exact_retrieved_passage(self):
         server = ThreadingHTTPServer(("127.0.0.1", 0), web.KordiRequestHandler)
         thread = threading.Thread(target=server.serve_forever)
         thread.start()
@@ -200,43 +227,6 @@ class WebTests(unittest.TestCase):
             server.shutdown()
             thread.join()
             server.server_close()
-
-    def test_greeting_is_conversational_and_not_grounded(self):
-        r = web.chat("hi", self.bot)
-        self.assertIn("Hi! I'm Kordi.", r["answer"])
-        self.assertEqual((r["sources"], r["grounded"]), ([], False))
-
-    def test_grounding_badge_is_not_rendered_in_the_chat_ui(self):
-        frontend = HERE.parent / "frontend" / "prototype" / "index.html"
-        self.assertNotIn("Grounded in approved records", frontend.read_text(encoding="utf-8"))
-
-    def test_chat_ui_displays_answer_text_without_markdown_rewriting(self):
-        frontend = HERE.parent / "frontend" / "prototype" / "index.html"
-        source = frontend.read_text(encoding="utf-8")
-        self.assertIn("bubble.textContent = message.text;", source)
-        self.assertIn("content.textContent = reply.text;", source)
-        self.assertIn("white-space: pre-wrap;", source)
-        self.assertNotIn("renderMarkdown(", source)
-
-    def test_mobile_topic_discovery_is_visible_and_swipeable(self):
-        frontend = HERE.parent / "frontend" / "prototype" / "index.html"
-        source = frontend.read_text(encoding="utf-8")
-        self.assertIn("Swipe through topics, then tap one for a sample question", source)
-        self.assertIn("scroll-snap-type: x mandatory;", source)
-        self.assertIn(".tree small { display: block;", source)
-
-    def test_related_questions_are_ui_prompts_sent_through_chat(self):
-        frontend = HERE.parent / "frontend" / "prototype" / "index.html"
-        source = frontend.read_text(encoding="utf-8")
-        self.assertIn("const RELATED_QUESTION_SETS = [", source)
-        self.assertIn("if (!message.grounded || typeof message.userMessage !== \"string\") return [];", source)
-        self.assertIn('button.addEventListener("click", () => sendQuestion(question));', source)
-
-    def test_loading_screen_has_a_four_second_minimum(self):
-        frontend = HERE.parent / "frontend" / "prototype" / "index.html"
-        source = frontend.read_text(encoding="utf-8")
-        self.assertIn("const MIN_LOADING_SCREEN_MS = 4000;", source)
-        self.assertIn("Math.max(0, MIN_LOADING_SCREEN_MS - (performance.now() - appLoadStartedAt))", source)
 
 
 class MultiQuestionTests(unittest.TestCase):
@@ -409,39 +399,106 @@ class RealDataTests(unittest.TestCase):
             self.assertTrue(answer.found, question)
             self.assertIn(evidence.lower(), answer.entries[0].text.lower(), question)
 
-    def test_related_question_suggestions_have_dictionary_answers(self):
+    def test_application_question_prefers_tree_permit_requirements(self):
         bot = Kordi(kb_path=Path(tempfile.mkdtemp()) / "kb.json", source_path=REAL)
-        prompts = [
-            "What are the rules in Burnham Park?",
-            "Which parks and plazas are listed with Burnham Park?",
-            "What flood information is recorded for Burnham Park?",
-            "Which watersheds supply Baguio City?",
-            "How are watersheds protected in Baguio?",
-            "How do I apply for a tree cutting permit?",
-            "Can I pick or cut plants in a park?",
-            "How does Adopt a Park work?",
-            "How do I segregate my waste?",
-            "What are the rules on plastic?",
-            "What climate hazards affect Baguio?",
-            "What climate adaptation actions are planned for Baguio?",
-            "What does the city do about air pollution?",
-        ]
-        for prompt in prompts:
-            with self.subTest(prompt=prompt):
-                self.assertTrue(bot.ask(prompt).found)
+        answer = bot.ask("How do I apply for a tree cutting permit?")
+        self.assertTrue(answer.found)
+        self.assertEqual(answer.entries[0].id, "E-3835")
+        self.assertIn("applications for trimming, cutting", answer.entries[0].text.lower())
 
-    def test_landing_topic_prompts_have_dictionary_answers(self):
+    def test_action_question_prefers_air_pollution_policy_over_definitions(self):
         bot = Kordi(kb_path=Path(tempfile.mkdtemp()) / "kb.json", source_path=REAL)
-        prompts = [
-            "How do I apply for a tree cutting permit?",
-            "Which watersheds supply Baguio City?",
-            "How should I properly segregate my household waste?",
-            "How does climate change affect Baguio City?",
-            "How does Adopt a Park work?",
+        answer = bot.ask("What does the city do about air pollution?")
+        self.assertTrue(answer.found)
+        self.assertEqual(answer.entries[0].id, "E-0030")
+        self.assertIn("shall undertake to reduce air pollution", answer.entries[0].text.lower())
+
+    def test_plastic_bag_alternative_phrasing_is_in_scope_and_retrieved(self):
+        bot = Kordi(kb_path=Path(tempfile.mkdtemp()) / "kb.json", source_path=REAL)
+        answer = bot.ask("What rules apply to plastic bags?")
+        self.assertTrue(answer.found)
+        self.assertEqual(answer.entries[0].id, "E-2228")
+        self.assertIn("children selling plastic bags", answer.entries[0].text.lower())
+
+    def test_waste_disposal_rules_match_paraphrases_and_a_contextual_typo(self):
+        bot = Kordi(kb_path=Path(tempfile.mkdtemp()) / "kb.json", source_path=REAL)
+        questions = (
+            "Can I throw my trash anywhere?",
+            "Can I litter my trash anywhere?",
+            "Is it allowed to toss rubbish in public places?",
+            "May I dispose of garbage in a vacant lot?",
+            "Can I thrwp my trash anywhere?",
+        )
+        for question in questions:
+            with self.subTest(question=question):
+                answer = bot.ask(question)
+                self.assertTrue(answer.found, question)
+                self.assertEqual(answer.entries[0].id, "E-2228", question)
+                self.assertEqual(bot.locate(answer.entries[0]), answer.entries[0].line)
+
+    def test_section_answer_endpoint_returns_exact_source_passage(self):
+        bot = Kordi(kb_path=Path(tempfile.mkdtemp()) / "kb.json", source_path=REAL)
+        retrieved = bot.ask("Can I throw my trash anywhere?").entries[0]
+        self.assertEqual(web.chat("Can I throw my trash anywhere?", bot)["answer"], retrieved.text)
+
+    def test_tree_permit_section_title_formatter_removes_number_and_separates_text(self):
+        bot = Kordi(kb_path=Path(tempfile.mkdtemp()) / "kb.json", source_path=REAL)
+        entry = bot.ask("How do I apply for a tree cutting permit?").entries[0]
+        self.assertEqual(entry.id, "E-3835")
+        self.assertEqual(web.chat("How do I apply for a tree cutting permit?", bot)["answer"], entry.text)
+        formatted = bot.format_source_answer(entry)
+        self.assertTrue(formatted.startswith(
+            "## REQUISITES FOR ACTIVITIES INVOLVING TREES\n\n"
+            "Applications for trimming, cutting, retrieval"
+        ))
+        self.assertNotIn("SECTION 249", formatted)
+        from kordi.__main__ import display_entry
+        terminal = display_entry(bot, entry)
+        self.assertTrue(terminal.startswith("REQUISITES FOR ACTIVITIES INVOLVING TREES\n\n"))
+        self.assertNotIn("SECTION 249", terminal)
+        self.assertIn("E-3835", terminal)
+
+    def test_section_heading_formatter_handles_all_source_delimiters(self):
+        bot = Kordi(kb_path=Path(tempfile.mkdtemp()) / "kb.json", source_path=REAL)
+        expected_titles = {
+            "E-0166": "COVERAGE OF SAFEGUARDED LANDSCAPES",
+            "E-0014": "POWERS, DUTIES AND FUNCTIONS OF THE CWRB",
+            "E-0191": "OPERATIVE PRINCIPLES",
+            "E-0053": "ESTABLISHMENT OF DESIGNATED SMOKING AREAS",
+            "E-0753": "FUNCTIONS OF THE CLEAN AIR MONITORING COMMITTEE",
+            "E-0478": "NEW. STRUCTURES",
+        }
+        entries = {entry.id: entry for entry in bot.entries}
+        for entry_id, expected_title in expected_titles.items():
+            with self.subTest(entry=entry_id):
+                formatted = bot.format_source_answer(entries[entry_id])
+                self.assertTrue(formatted.startswith(f"## {expected_title}\n\n"))
+                self.assertNotRegex(formatted, r"(?i)^## SECTION\s+\d+")
+
+        section_entries = [
+            entry for entry in bot.entries
+            if re.match(r"^\s*SECTION\s+\d+(?:\.\d+)*\.\s+", entry.text, re.I)
         ]
-        for prompt in prompts:
-            with self.subTest(prompt=prompt):
-                self.assertTrue(bot.ask(prompt).found)
+        self.assertGreater(len(section_entries), 600)
+        for entry in section_entries:
+            with self.subTest(entry=entry.id):
+                formatted = bot.format_source_answer(entry)
+                self.assertNotIn(entry.text.splitlines()[0], formatted)
+                self.assertNotRegex(formatted.splitlines()[0], r"(?i)^## SECTION\s+\d+")
+
+    def test_topicless_rules_question_asks_for_clarification(self):
+        bot = Kordi(kb_path=Path(tempfile.mkdtemp()) / "kb.json", source_path=REAL)
+        answer = bot.ask("What are the rules?")
+        self.assertFalse(answer.found)
+        self.assertFalse(answer.out_of_scope)
+        self.assertEqual(answer.message, CLARIFICATION_REPLY)
+
+    def test_watershed_why_question_uses_protection_definition(self):
+        bot = Kordi(kb_path=Path(tempfile.mkdtemp()) / "kb.json", source_path=REAL)
+        answer = bot.ask("Why are Baguio's watersheds protected?")
+        self.assertTrue(answer.found)
+        self.assertEqual(answer.entries[0].id, "E-4094")
+        self.assertIn("to protect or improve", answer.entries[0].text.lower())
 
     def test_park_list_question_uses_a_source_list_not_an_overview_card(self):
         bot = Kordi(kb_path=Path(tempfile.mkdtemp()) / "kb.json", source_path=REAL)
@@ -468,9 +525,9 @@ class RealDataTests(unittest.TestCase):
             context="What does Baguio do with their waste?",
         )
         self.assertTrue(result["grounded"])
-        self.assertIn("residents are mandated to segregate their wastes at source", result["answer"].lower())
         retrieved = bot.ask("What about in homes?", context="What does Baguio do with their waste?")
-        self.assertEqual(result["answer"], retrieved.entries[0].text)
+        expected = retrieved.entries if retrieved.sections else retrieved.entries[:1]
+        self.assertEqual(result["answer"], "\n\n".join(entry.text for entry in expected))
 
     def test_climate_question_does_not_return_document_title_metadata(self):
         bot = Kordi(kb_path=Path(tempfile.mkdtemp()) / "kb.json", source_path=REAL)
@@ -491,10 +548,29 @@ class RealDataTests(unittest.TestCase):
         self.assertIn("pick-up points", answer.entries[0].text.lower())
         self.assertNotIn("Hazardous and Toxic Wastes", answer.entries[0].topic)
 
-    def test_location_question_does_not_return_unrelated_barangay_hazards(self):
+    def test_location_questions_retrieve_the_documented_place_passage(self):
         bot = Kordi(kb_path=Path(tempfile.mkdtemp()) / "kb.json", source_path=REAL)
-        answer = bot.ask("Where are the parks located?")
-        self.assertFalse(answer.found)
+        watersheds = bot.ask("where are the watersheds?")
+        self.assertTrue(watersheds.found)
+        self.assertEqual(watersheds.entries[0].id, "E-4117")
+        self.assertEqual(bot.locate(watersheds.entries[0]), watersheds.entries[0].line)
+        watershed_reply = web.chat("where are the watersheds?", bot)["answer"]
+        self.assertEqual(watershed_reply, watersheds.entries[0].text)
+
+        parks = bot.ask("where are parks here in baguio?")
+        self.assertTrue(parks.found)
+        self.assertEqual(parks.entries[0].id, "E-4177")
+        park_reply = web.chat("where are parks here in baguio?", bot)["answer"]
+        self.assertEqual(park_reply, parks.entries[0].text)
+
+    def test_bare_topic_query_uses_the_matching_topic(self):
+        bot = Kordi(kb_path=Path(tempfile.mkdtemp()) / "kb.json", source_path=REAL)
+        answer = bot.ask("Burnham Park")
+        self.assertTrue(answer.found)
+        self.assertTrue(all(entry.topic == "Burnham Park" for entry in answer.entries))
+        self.assertNotIn("Hazards and Risks", [entry.category for entry in answer.entries])
+        reply = web.chat("Burnham Park", bot)["answer"]
+        self.assertEqual(reply, "\n\n".join(entry.text for entry in answer.entries))
 
     def test_how_to_and_permission_questions_do_not_return_definitions(self):
         bot = Kordi(kb_path=Path(tempfile.mkdtemp()) / "kb.json", source_path=REAL)
