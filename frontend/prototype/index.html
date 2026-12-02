@@ -6,6 +6,7 @@
   <meta name="theme-color" content="#090B0A">
   <title>Kordi | Kakaywan</title>
   <script>
+    const appLoadStartedAt = performance.now();
     try {
       const savedAppearance = localStorage.getItem("kakaywan-settings");
       const appearanceSettings = savedAppearance
@@ -270,6 +271,7 @@
       overflow: hidden;
       height: 100%;
       display: grid;
+      grid-template-columns: minmax(0, 1fr);
       grid-template-rows: auto minmax(280px, 1fr) auto;
       padding: 34px 46px 24px;
       background:
@@ -314,9 +316,11 @@
     }
     .landing-head h1 { margin: 0; font-family: Georgia, serif; font-size: min(calc(clamp(16px, 2.5vw, 32px) * var(--text-scale)), 4.8vw); font-weight: 700; line-height: 1.12; letter-spacing: -.02em; white-space: nowrap; }
     .landing-head p { margin: 10px auto 0; color: var(--gray); max-width: 540px; }
-    .stage { position: relative; min-height: 280px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; }
+    .stage { position: relative; width: 100%; min-width: 0; min-height: 280px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; }
     .forest {
       width: min(780px, 92%);
+      min-width: 0;
+      max-width: 100%;
       height: 236px;
       flex: 0 0 236px;
       transform: translateY(64px);
@@ -379,6 +383,7 @@
       justify-content: center;
       gap: 8px;
     }
+    .topic-hint { display: none; }
     .topic-panel:empty { display: none; }
     :root[data-theme="light"] .tree { background: rgba(255, 255, 250, .55); }
     :root[data-theme="light"] .tree:hover,
@@ -552,6 +557,21 @@
     .sources { margin-top: 8px; }
     .source-list { display: grid; gap: 6px; margin: 8px 0 0; padding: 0; list-style: none; }
     .source-item { padding: 8px 10px; border-left: 2px solid rgba(182, 243, 107, .38); background: var(--surface); color: var(--gray); font-size: calc(12px * var(--text-scale)); }
+    .related-questions { margin-top: 12px; }
+    .related-questions-label { margin: 0 0 7px; color: var(--gray); font-size: calc(12px * var(--text-scale)); }
+    .related-question-list { display: flex; flex-wrap: wrap; gap: 7px; }
+    .related-question {
+      max-width: 100%;
+      padding: 7px 10px;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      background: var(--surface);
+      color: var(--off-white);
+      cursor: pointer;
+      text-align: left;
+      white-space: normal;
+    }
+    .related-question:hover { border-color: var(--leaf); background: var(--surface-2); }
     .loading { display: inline-flex; align-items: center; gap: 8px; color: var(--gray); }
     .dots span { display: inline-block; width: 5px; height: 5px; margin: 0 1px; border-radius: 50%; background: var(--leaf); animation: dot 1s infinite alternate; }
     .dots span:nth-child(2) { animation-delay: .2s; }
@@ -738,14 +758,45 @@
       .app:not(.sidebar-expanded) .sidebar-head .brand-mark { width: 36px; height: 36px; flex-basis: 36px; }
       .mobile-head { display: flex; position: absolute; top: 10px; left: 10px; z-index: 12; }
       .conversation-head { padding-left: 58px; }
-        .landing { grid-template-rows: auto minmax(250px, 1fr) auto; padding: 56px 12px 12px; }
+      .landing { grid-template-rows: auto minmax(250px, 1fr) auto; padding: 56px 12px 12px; }
+      .landing-head h1 { white-space: normal; }
       .landing-head p { font-size: calc(13px * var(--text-scale)); padding: 0 8px; }
-      .forest { height: 205px; }
-      .tree { height: 190px; }
-      .tree svg { max-height: 145px; }
-      .tree span { min-height: 32px; font-size: calc(10px * var(--text-scale)); }
-      .tree small { display: none; }
-      .topic-panel { width: calc(100% - 16px); }
+      .stage { min-height: 0; gap: 10px; }
+      .topic-hint { display: block; margin: 0; color: var(--gray); font-size: calc(12px * var(--text-scale)); text-align: center; }
+      .forest {
+        width: 100%;
+        height: auto;
+        flex: 0 0 auto;
+        transform: none;
+        align-items: stretch;
+        justify-content: flex-start;
+        gap: 10px;
+        padding: 4px 2px 10px;
+        overflow-x: auto;
+        overscroll-behavior-x: contain;
+        scroll-snap-type: x mandatory;
+        scrollbar-width: none;
+        -webkit-overflow-scrolling: touch;
+      }
+      .forest::-webkit-scrollbar { display: none; }
+      .tree, .tree:nth-child(n) {
+        flex: 0 0 min(78vw, 260px);
+        width: auto;
+        max-width: none;
+        height: auto;
+        min-height: 154px;
+        padding: 11px 13px;
+        align-items: flex-start;
+        justify-content: center;
+        border-color: var(--line);
+        background: var(--surface);
+        scroll-snap-align: start;
+        transform: none;
+      }
+      .tree svg { width: 44px; max-height: 62px; align-self: flex-start; }
+      .tree span { min-height: 0; margin: 4px 0; font-size: calc(14px * var(--text-scale)); text-align: left; }
+      .tree small { display: block; margin: 0; font-size: calc(12px * var(--text-scale)); text-align: left; }
+      .topic-panel { position: static; width: 100%; min-height: 0; transform: none; }
       .bubble { max-width: 100%; font-size: calc(12px * var(--text-scale)); }
       .composer-wrap { width: 100%; }
       .messages { padding: 18px 14px; }
@@ -836,8 +887,9 @@
           <p>Explore Baguio's environment or ask Kordi directly.</p>
         </header>
         <div class="stage">
-          <div class="topic-panel" id="topicPanel"></div>
+          <p class="topic-hint">Swipe through topics, then tap one for a sample question</p>
           <div class="forest" id="forest" aria-label="Environmental topics"></div>
+          <div class="topic-panel" id="topicPanel"></div>
         </div>
         <div class="composer-wrap">
           <form class="composer" id="landingForm">
@@ -931,10 +983,10 @@
   <script>
     const TOPICS = [
       {id:"trees",name:"Forest & Trees",description:"Forests, biodiversity, and tree protection",qs:[
-        {q:"Why are pine trees important to Baguio's environment?"}
+        {q:"How do I apply for a tree cutting permit?"}
       ]},
       {id:"water",name:"Water & Watersheds",description:"Water resources and conservation",qs:[
-        {q:"Why should we protect Baguio's watersheds?"}
+        {q:"Which watersheds supply Baguio City?"}
       ]},
       {id:"waste",name:"Waste & Recycling",description:"Segregation and responsible waste management",qs:[
         {q:"How should I properly segregate my household waste?"}
@@ -943,9 +995,61 @@
         {q:"How does climate change affect Baguio City?"}
       ]},
       {id:"parks",name:"Eco-action",description:"Practical ways to care for our environment",qs:[
-        {q:"What can I do to help protect Baguio's environment?"}
+        {q:"How does Adopt a Park work?"}
       ]}
     ];
+    const RELATED_QUESTION_SETS = [
+      {
+        match: /\bburnham\s+park\b/i,
+        questions: [
+          "What are the rules in Burnham Park?",
+          "Which parks and plazas are listed with Burnham Park?",
+          "What flood information is recorded for Burnham Park?"
+        ]
+      },
+      {
+        match: /\b(water|watershed|watersheds)\b/i,
+        questions: [
+          "Which watersheds supply Baguio City?",
+          "How are watersheds protected in Baguio?"
+        ]
+      },
+      {
+        match: /\b(tree|trees|pine|forest)\b/i,
+        questions: [
+          "How do I apply for a tree cutting permit?",
+          "Can I pick or cut plants in a park?"
+        ]
+      },
+      {
+        match: /\b(adopt.?a.?park|parks?|plazas?)\b/i,
+        questions: [
+          "How does Adopt a Park work?",
+          "Can I pick or cut plants in a park?"
+        ]
+      },
+      {
+        match: /\b(waste|garbage|recycl|segregat|plastic)\b/i,
+        questions: [
+          "How do I segregate my waste?",
+          "What are the rules on plastic?"
+        ]
+      },
+      {
+        match: /\bclimate\b/i,
+        questions: [
+          "What climate hazards affect Baguio?",
+          "What climate adaptation actions are planned for Baguio?"
+        ]
+      },
+      {
+        match: /\b(air pollution|air quality|emission)\b/i,
+        questions: [
+          "What does the city do about air pollution?"
+        ]
+      }
+    ];
+    const MIN_LOADING_SCREEN_MS = 4000;
 
     const app = document.getElementById("app");
     const landing = document.getElementById("landing");
@@ -1078,6 +1182,31 @@
         button.textContent = item.q;
         button.addEventListener("click", () => sendQuestion(item.q));
         topicPanel.appendChild(button);
+      });
+    }
+
+    function relatedQuestionsFor(message, conversation) {
+      if (!message.grounded || typeof message.userMessage !== "string") return [];
+      const set = RELATED_QUESTION_SETS.find(item => item.match.test(message.userMessage));
+      if (!set) return [];
+      const asked = new Set((conversation ? conversation.messages : [])
+        .filter(item => item.role === "user")
+        .map(item => item.text.trim().toLowerCase().replace(/[?.!]+$/, "")));
+      const offered = new Set([...document.querySelectorAll(".related-question")]
+        .map(button => button.textContent.trim().toLowerCase().replace(/[?.!]+$/, "")));
+      return set.questions.filter(question => {
+        const normalized = question.toLowerCase().replace(/[?.!]+$/, "");
+        return !asked.has(normalized) && !offered.has(normalized);
+      });
+    }
+
+    function removeAskedRelatedQuestions(question) {
+      const asked = question.trim().toLowerCase().replace(/[?.!]+$/, "");
+      document.querySelectorAll(".related-question").forEach(button => {
+        if (button.textContent.trim().toLowerCase().replace(/[?.!]+$/, "") !== asked) return;
+        const section = button.closest(".related-questions");
+        button.remove();
+        if (section && !section.querySelector(".related-question")) section.remove();
       });
     }
 
@@ -1420,6 +1549,28 @@
           sources.append(toggle, list);
           block.appendChild(sources);
         }
+
+        const relatedQuestions = relatedQuestionsFor(message, conversation);
+        if (relatedQuestions.length) {
+          const section = document.createElement("section");
+          section.className = "related-questions";
+          section.setAttribute("aria-label", "Related questions");
+          const label = document.createElement("p");
+          label.className = "related-questions-label";
+          label.textContent = "Related questions";
+          const list = document.createElement("div");
+          list.className = "related-question-list";
+          relatedQuestions.forEach(question => {
+            const button = document.createElement("button");
+            button.className = "related-question";
+            button.type = "button";
+            button.textContent = question;
+            button.addEventListener("click", () => sendQuestion(question));
+            list.appendChild(button);
+          });
+          section.append(label, list);
+          block.appendChild(section);
+        }
       }
 
       row.appendChild(block);
@@ -1467,6 +1618,7 @@
         showToast("Please keep your question under 500 characters.", true);
         return;
       }
+      removeAskedRelatedQuestions(question);
       busy = true;
       if (input) {
         input.value = "";
@@ -1854,7 +2006,8 @@
     document.addEventListener("keydown", event => { if (event.key === "Escape") closeSearch(); });
 
     window.addEventListener("load", () => {
-      document.getElementById("loadingScreen").classList.add("done");
+      const delay = Math.max(0, MIN_LOADING_SCREEN_MS - (performance.now() - appLoadStartedAt));
+      window.setTimeout(() => document.getElementById("loadingScreen").classList.add("done"), delay);
     });
 
     function renderSearch(query) {

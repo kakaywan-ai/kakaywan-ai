@@ -218,6 +218,26 @@ class WebTests(unittest.TestCase):
         self.assertIn("white-space: pre-wrap;", source)
         self.assertNotIn("renderMarkdown(", source)
 
+    def test_mobile_topic_discovery_is_visible_and_swipeable(self):
+        frontend = HERE.parent / "frontend" / "prototype" / "index.html"
+        source = frontend.read_text(encoding="utf-8")
+        self.assertIn("Swipe through topics, then tap one for a sample question", source)
+        self.assertIn("scroll-snap-type: x mandatory;", source)
+        self.assertIn(".tree small { display: block;", source)
+
+    def test_related_questions_are_ui_prompts_sent_through_chat(self):
+        frontend = HERE.parent / "frontend" / "prototype" / "index.html"
+        source = frontend.read_text(encoding="utf-8")
+        self.assertIn("const RELATED_QUESTION_SETS = [", source)
+        self.assertIn("if (!message.grounded || typeof message.userMessage !== \"string\") return [];", source)
+        self.assertIn('button.addEventListener("click", () => sendQuestion(question));', source)
+
+    def test_loading_screen_has_a_four_second_minimum(self):
+        frontend = HERE.parent / "frontend" / "prototype" / "index.html"
+        source = frontend.read_text(encoding="utf-8")
+        self.assertIn("const MIN_LOADING_SCREEN_MS = 4000;", source)
+        self.assertIn("Math.max(0, MIN_LOADING_SCREEN_MS - (performance.now() - appLoadStartedAt))", source)
+
 
 class MultiQuestionTests(unittest.TestCase):
     @classmethod
@@ -388,6 +408,40 @@ class RealDataTests(unittest.TestCase):
             answer = bot.ask(question)
             self.assertTrue(answer.found, question)
             self.assertIn(evidence.lower(), answer.entries[0].text.lower(), question)
+
+    def test_related_question_suggestions_have_dictionary_answers(self):
+        bot = Kordi(kb_path=Path(tempfile.mkdtemp()) / "kb.json", source_path=REAL)
+        prompts = [
+            "What are the rules in Burnham Park?",
+            "Which parks and plazas are listed with Burnham Park?",
+            "What flood information is recorded for Burnham Park?",
+            "Which watersheds supply Baguio City?",
+            "How are watersheds protected in Baguio?",
+            "How do I apply for a tree cutting permit?",
+            "Can I pick or cut plants in a park?",
+            "How does Adopt a Park work?",
+            "How do I segregate my waste?",
+            "What are the rules on plastic?",
+            "What climate hazards affect Baguio?",
+            "What climate adaptation actions are planned for Baguio?",
+            "What does the city do about air pollution?",
+        ]
+        for prompt in prompts:
+            with self.subTest(prompt=prompt):
+                self.assertTrue(bot.ask(prompt).found)
+
+    def test_landing_topic_prompts_have_dictionary_answers(self):
+        bot = Kordi(kb_path=Path(tempfile.mkdtemp()) / "kb.json", source_path=REAL)
+        prompts = [
+            "How do I apply for a tree cutting permit?",
+            "Which watersheds supply Baguio City?",
+            "How should I properly segregate my household waste?",
+            "How does climate change affect Baguio City?",
+            "How does Adopt a Park work?",
+        ]
+        for prompt in prompts:
+            with self.subTest(prompt=prompt):
+                self.assertTrue(bot.ask(prompt).found)
 
     def test_park_list_question_uses_a_source_list_not_an_overview_card(self):
         bot = Kordi(kb_path=Path(tempfile.mkdtemp()) / "kb.json", source_path=REAL)
