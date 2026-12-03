@@ -1,8 +1,7 @@
 """Kordi: answers a question by looking it up in the knowledge dictionary.
 
-Nothing is generated. The reply is a passage copied word for word from
-the selected processed data file, shown with the document, section and line number
-where it can be found.
+Nothing is generated. Trigger metadata helps find a matching FAQ, but is never
+returned. Replies are copied word for word from the selected processed data file.
 """
 from __future__ import annotations
 
@@ -13,8 +12,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import build_kb
-from .categories import DATA, DESCRIPTION, DUTIES, HAZARDS, ORDER, OVERVIEW, PENALTIES, PROGRAMS, RULES
+from .categories import DATA, DESCRIPTION, DUTIES, HAZARDS, OVERVIEW, PENALTIES, PROGRAMS, RULES
 from .search import BM25, STOPWORDS, tokenize
+from .safety import detect_safety_category
 
 ROOT = Path(__file__).resolve().parent.parent
 KB_PATH = ROOT / "data" / "knowledge_base.json"
@@ -64,6 +64,8 @@ TABLE_FACTOR = 0.35
 DATA_QUESTION = re.compile(r"\b(table|data|how (many|much|high|long|far)|number of|amount|average|measure|level|area|hectares?|budget|percent(age)?|total)\b", re.I)
 STUB_FACTOR = 0.4
 RULE_BONUS = 4.0        # "can I...?" prefers passages that state a rule
+FAQ_MATCH_BONUS = 20.0  # an exact FAQ question should outrank unrelated source passages
+FAQ_TRIGGER_BONUS = 4.0
 INTENTS = [   # words in the question -> the section that most likely holds the answer
     (PENALTIES, re.compile(r"\b(penalt\w*|fines?|fined|fees?|costs?|price|how much|charges?|pay|payment)\b", re.I)),
     (RULES, re.compile(r"\b(rules?|prohibit\w*|permits?|allowed|bans?|banned|regulat\w*|requirements?|ordinances?|laws?|polic\w+|illegal|can i|may i|must)\b", re.I)),
@@ -72,7 +74,6 @@ INTENTS = [   # words in the question -> the section that most likely holds the 
     (HAZARDS, re.compile(r"\b(hazards?|floods?|landslides?|earthquakes?|risks?|vulnerab\w*|typhoons?|drought|disasters?)\b", re.I)),
 ]
 CATEGORY_FACTOR = 2.0    # entries filed under the section the question points to rank higher
-CARD_MAX = 4             # an overview answer shows at most this many sections
 DEFINITION_CUES = {"refer", "mean", "defin", "creat", "establish", "known"}   # refers to / means / hereby created
 SCHEDULE_QUESTION = re.compile(r"\b(when|what time|what day|schedule|how often|happen)\b", re.I)
 SCHEDULE_CUES = ("specific date and hour", "collection schedule", "collection period", "scheduled and announced")
@@ -99,20 +100,14 @@ GREETING = re.compile(
     re.IGNORECASE,
 )
 SELF_HARM_REPLY = (
-    "I'm really sorry you're going through this, and I'm glad you said something. "
-    "You don't have to handle it alone. Please reach out to someone you trust, or "
-    "call the NCMH Crisis Hotline at 1553 (Luzon-wide landline, toll-free) or "
-    "0917-899-8727. If you are in immediate danger, call 911."
+    "You matter, and I'm sorry you're going through this. Please reach out to "
+    "someone you trust. In Baguio, call the BGH Crisis Hotline at 0917-701-2647 "
+    "; if you are in immediate danger, call 911. When you're ready, "
+    "I can help with factual questions about Baguio's environment, parks, trees, and waste."
 )
-SELF_HARM_PATTERNS = re.compile(
-    r"\b("
-    r"(wanna|want to|going to|gonna)\s+(die|kill myself|end it all|end my life)"
-    r"|(don['’]?t|do not)\s+(wanna|want to)\s+(live|be alive|exist)"
-    r"|kill myself|end my life|take my own life|hurt myself|harm myself|cut myself"
-    r"|suicide|suicidal|self[- ]?harm"
-    r"|magpakamatay|gusto ko(ng| nang| ng)? mamatay|ayaw ko nang mabuhay|ayoko nang mabuhay"
-    r")\b",
-    re.IGNORECASE,
+CONTENT_BOUNDARY_REPLY = (
+    "I'm here to help, and we can keep the conversation respectful. I can answer "
+    "factual questions about Baguio's environment, parks, trees, and waste."
 )
 
 
@@ -134,7 +129,6 @@ class Answer:
     message: str = ""                                     # set when nothing is returned
     question: str = ""                                    # the part of the message this answers
     out_of_scope: bool = False
-    sections: bool = False                                # entries are the sections of one topic card
 
     @property
     def found(self) -> bool:
@@ -167,13 +161,39 @@ class Kordi:
             kb_path.parent.mkdir(parents=True, exist_ok=True)
             kb_path.write_text(json.dumps(kb, ensure_ascii=False, indent=1), encoding="utf-8")
         self.entries: list[Entry] = []
+        self.aliases_by_topic: dict[str, str] = {}
         for topic, units in kb["topics"].items():
             for u in units:
+                if u["source"].startswith("FAQ triggers,"):
+                    self.aliases_by_topic[topic] = u["text"]
+                    continue
                 self.entries.append(Entry(u["id"], u["document"], u["source"], topic,
                                           u["topic_line"], u["line"], u["text"], u.get("category") or "Overview"))
         self.by_id = {e.id: e for e in self.entries}
+        self.faq_entries_by_id = {
+            e.source.partition(",")[2].strip(): e
+            for e in self.entries
+            if e.source.startswith("FAQ answer,")
+        }
         self.index_of = {e.id: i for i, e in enumerate(self.entries)}
-        raw_tokens = [(tokenize(e.text, expand=True), tokenize(e.topic, expand=True)) for e in self.entries]
+        self.trigger_phrases_by_topic: dict[str, set[str]] = {}
+        self.trigger_phrase_topics: dict[str, set[str]] = {}
+        for topic, aliases in self.aliases_by_topic.items():
+            trigger_text = self.faq_trigger_text(aliases)
+            phrases = {
+                self.normalize_phrase(phrase)
+                for phrase in trigger_text.split(",")
+                if self.normalize_phrase(phrase)
+            }
+            self.trigger_phrases_by_topic[topic] = phrases
+            for phrase in phrases:
+                self.trigger_phrase_topics.setdefault(phrase, set()).add(topic)
+        raw_tokens = [
+            (tokenize(e.text, expand=True),
+             tokenize(e.topic, expand=True)
+             + tokenize(self.faq_search_text(self.aliases_by_topic.get(e.topic, "")), expand=True))
+            for e in self.entries
+        ]
         self.related = self._related_words(raw_tokens)      # "tourist" ~ "tourism", "adopt" ~ "adopter"
         indexed, headings = [], []
         for text_tokens, heading in raw_tokens:
@@ -187,7 +207,10 @@ class Kordi:
         self.vocab = set().union(*[set(t) for t in indexed])
         self.topic_df: dict[str, int] = {}
         for topic in {e.topic for e in self.entries}:
-            for w in {self.norm(t) for t in tokenize(topic, expand=True)}:
+            terms = tokenize(topic, expand=True) + tokenize(
+                self.faq_search_text(self.aliases_by_topic.get(topic, "")), expand=True
+            )
+            for w in {self.norm(t) for t in terms}:
                 self.topic_df[w] = self.topic_df.get(w, 0) + 1
         for doc in {e.document for e in self.entries} | {e.source.split(",")[0] for e in self.entries}:
             for w in {self.norm(t) for t in tokenize(doc, expand=True)}:
@@ -303,32 +326,21 @@ class Kordi:
             return [Answer(message="Please type a question.")]
         if len(message) > MAX_QUESTION_CHARS:
             return [Answer(message=f"Please keep your question under {MAX_QUESTION_CHARS} characters.")]
-        if SELF_HARM_PATTERNS.search(message):
+        safety_category = detect_safety_category(message)
+        if safety_category == "self_harm":
             return [Answer(message=SELF_HARM_REPLY)]
+        if safety_category:
+            return [Answer(message=CONTENT_BOUNDARY_REPLY)]
         parts = self.split_message(message)[:MAX_PARTS]
         return [self.ask(p, context=context) for p in parts]
-
-    def card(self, first: Entry, ranked, trusted) -> list[Entry]:
-        """An overview answer: the best passage of each section of the same topic, like a
-        handbook card (Description, then Rules, Penalties, ...). Every passage is exact."""
-        best: dict[str, Entry] = {first.category: first}
-        for score, i in ranked:
-            e = self.entries[i]
-            if (e.topic == first.topic and e.category not in best and score >= MIN_SCORE
-                    and len(e.text.strip()) >= STUB_CHARS and trusted(e)):
-                best[e.category] = e
-        order = [first.category] + [c for c in ORDER if c in best and c != first.category]
-        seen, card = set(), []
-        for label in order:
-            key = " ".join(best[label].text.split())
-            if key not in seen:
-                seen.add(key); card.append(best[label])
-        return card[:CARD_MAX]
 
     def topic_tokens(self, topic: str) -> set[str]:
         cached = self._topic_cache.get(topic)
         if cached is None:
-            cached = self._topic_cache[topic] = {self.norm(t) for t in tokenize(topic, expand=True)}
+            terms = tokenize(topic, expand=True) + tokenize(
+                self.faq_search_text(self.aliases_by_topic.get(topic, "")), expand=True
+            )
+            cached = self._topic_cache[topic] = {self.norm(t) for t in terms}
         return cached
 
     def topic_share(self, query: list[str], topic: str) -> float:
@@ -346,6 +358,114 @@ class Kordi:
         top = max(self.index.idf_of(t) for t in known)
         return {t for t in known if self.index.idf_of(t) >= KEY_TERM_SHARE * top}
 
+    @staticmethod
+    def normalize_phrase(text: str) -> str:
+        return " ".join(re.findall(r"[a-z0-9]+", text.casefold()))
+
+    @staticmethod
+    def faq_trigger_text(aliases: str) -> str:
+        trigger_text = aliases.partition("Questions:")[0]
+        label, separator, content = trigger_text.partition(":")
+        return content if separator and label.strip().casefold() == "triggers" else trigger_text
+
+    @staticmethod
+    def faq_search_text(aliases: str) -> str:
+        return aliases.partition("Related:")[0]
+
+    @staticmethod
+    def faq_questions(aliases: str) -> list[str]:
+        question_text = aliases.partition("Questions:")[2].partition("Related:")[0]
+        return [phrase.strip() for phrase in re.split(r"(?<=[?.!])\s+", question_text) if phrase.strip()]
+
+    @staticmethod
+    def faq_related_ids(aliases: str) -> list[str]:
+        related_text = aliases.partition("Related:")[2]
+        return re.findall(r"\b[A-Z]+-\d+\b", related_text)
+
+    def faq_question_match(self, entry: Entry, question: str) -> bool:
+        if not entry.source.startswith("FAQ answer,"):
+            return False
+        aliases = self.aliases_by_topic.get(entry.topic, "")
+        requested = self.normalize_phrase(question)
+        if not requested:
+            return False
+        for phrase in self.faq_questions(aliases):
+            candidate = self.normalize_phrase(phrase)
+            if requested == candidate:
+                return True
+        return False
+
+    def suggest_followups(self, entry: Entry, question: str, limit: int = 3) -> list[str]:
+        """Return up to three related questions that the local dictionary can answer."""
+        limit = max(0, min(limit, 3))
+        if not limit:
+            return []
+        requested = self.normalize_phrase(question)
+        candidates: list[tuple[str, Entry]] = []
+        aliases = self.aliases_by_topic.get(entry.topic, "")
+        if entry.source.startswith("FAQ answer,"):
+            for faq_id in self.faq_related_ids(aliases):
+                related = self.faq_entries_by_id.get(faq_id)
+                if related:
+                    candidates.extend((text, related) for text in self.faq_questions(
+                        self.aliases_by_topic.get(related.topic, "")
+                    ))
+            candidates.extend((text, entry) for text in self.faq_questions(aliases))
+        else:
+            ignored_terms = {"refer", "mean", "unit", "generally", "employ", "express"}
+            entry_terms = {
+                self.norm(term) for term in tokenize(entry.text, expand=True)
+            } - STOPWORDS - ignored_terms
+            related_entries = []
+            for candidate in self.entries:
+                if (candidate.id == entry.id or candidate.document != entry.document
+                        or candidate.source != entry.source or candidate.topic == entry.topic):
+                    continue
+                candidate_terms = {
+                    self.norm(term) for term in tokenize(candidate.text, expand=True)
+                } - STOPWORDS - ignored_terms
+                overlap = entry_terms & candidate_terms
+                if overlap:
+                    weight = sum(self.index.idf_of(term) for term in overlap)
+                    related_entries.append((weight, candidate))
+            for _, candidate in sorted(related_entries, reverse=True, key=lambda item: item[0]):
+                candidates.append((f"What is {candidate.topic}?", candidate))
+
+        suggestions: list[str] = []
+        seen: set[str] = set()
+        for text, expected in candidates:
+            normalized = self.normalize_phrase(text)
+            if normalized == requested or normalized in seen:
+                continue
+            answer = self.ask(text)
+            if answer.found and answer.entries[0].topic == expected.topic:
+                suggestions.append(text)
+                seen.add(normalized)
+                if len(suggestions) == limit:
+                    break
+        return suggestions
+
+    def faq_trigger_phrase_match(self, entry: Entry, question: str) -> bool:
+        if not entry.source.startswith("FAQ answer,"):
+            return False
+        phrase = self.normalize_phrase(question)
+        return (
+            phrase in self.trigger_phrases_by_topic.get(entry.topic, set())
+            and self.trigger_phrase_topics.get(phrase) == {entry.topic}
+        )
+
+    def faq_trigger_match(self, entry: Entry, query: list[str]) -> bool:
+        if not entry.source.startswith("FAQ answer,"):
+            return False
+        triggers = self.faq_trigger_text(self.aliases_by_topic.get(entry.topic, ""))
+        trigger_terms = {self.norm(term) for term in tokenize(triggers, expand=True)}
+        query_terms = set(query)
+        total = sum(self.index.idf_of(term) for term in query_terms)
+        overlap = query_terms & trigger_terms
+        matched = sum(self.index.idf_of(term) for term in overlap)
+        return bool(len(overlap) >= 2 and total and matched / total >= ALL_WORDS_COVERAGE
+                    and self.key_terms(query) & trigger_terms)
+
     def suggest(self, query: list[str], how_many: int = 3) -> str:
         """After a miss, name dictionary topics that share words with the question."""
         asked = {t for t in query if t in self.topic_words and self.topic_df[t] <= SUGGEST_MAX_TOPICS}
@@ -353,7 +473,7 @@ class Kordi:
             return ""
         scored = {}
         for topic in {e.topic for e in self.entries}:
-            overlap = len(asked & set(tokenize(topic, expand=True)))
+            overlap = len(asked & self.topic_tokens(topic))
             if overlap:
                 scored[topic] = (-overlap, len(topic))
         best = sorted(scored, key=scored.get)[:how_many]
@@ -375,8 +495,11 @@ class Kordi:
             return Answer(message="Please type a question.")
         if len(question) > MAX_QUESTION_CHARS:
             return Answer(message=f"Please keep your question under {MAX_QUESTION_CHARS} characters.")
-        if SELF_HARM_PATTERNS.search(question):
+        safety_category = detect_safety_category(question)
+        if safety_category == "self_harm":
             return Answer(message=SELF_HARM_REPLY)
+        if safety_category:
+            return Answer(message=CONTENT_BOUNDARY_REPLY, question=question)
         if GREETING.fullmatch(question):
             return Answer(message=GREETING_REPLY, question=question)
         if FOLLOWUP_QUESTION.match(question) and not context:
@@ -444,6 +567,12 @@ class Kordi:
                 score += 10.0
             if asks_why and any(cue in lowered for cue in EXPLANATION_CUES):
                 score += 4.0
+            if self.faq_question_match(self.entries[i], question):
+                score += FAQ_MATCH_BONUS
+            elif self.faq_trigger_phrase_match(self.entries[i], question):
+                score += FAQ_MATCH_BONUS
+            elif self.faq_trigger_match(self.entries[i], query):
+                score += FAQ_TRIGGER_BONUS
             if not asks_for_data and "table" in self.entries[i].source.lower():
                 score *= TABLE_FACTOR         # a data-table row is a poor answer to a general question
             if re.match(r"^[a-z]\.\s", text):
@@ -488,12 +617,25 @@ class Kordi:
             index = self.index_of[h.id]
             cov = self.index.coverage(query, index)
             passage_terms = set(self.index.docs[index])
-            if asks_for_location and not self.has_direct_location_evidence(h.text, query):
+            faq_match = (
+                self.faq_question_match(h, question)
+                or self.faq_trigger_phrase_match(h, question)
+            )
+            if asks_for_list and h.source.startswith("FAQ answer,") and not faq_match:
                 return False
-            if wants_rule and h.category not in {RULES, PENALTIES}:
+            if h.source.startswith("FAQ answer,") and not faq_match:
+                triggers = self.faq_trigger_text(self.aliases_by_topic.get(h.topic, ""))
+                trigger_terms = {self.norm(term) for term in tokenize(triggers, expand=True)}
+                if len(set(query) & trigger_terms) < 2:
+                    return False
+            if asks_for_location and not faq_match and not self.has_direct_location_evidence(h.text, query):
                 return False
-            if asks_for_how_to and h.category == DESCRIPTION:
+            if wants_rule and not faq_match and h.category not in {RULES, PENALTIES}:
                 return False
+            if asks_for_how_to and not faq_match and h.category == DESCRIPTION:
+                return False
+            if faq_match:
+                return True
             if (asks_for_list and self.is_list_passage(h.text)
                     and key & passage_terms and cov >= MIN_COVERAGE):
                 return True
@@ -512,10 +654,6 @@ class Kordi:
         hits = [h for h in hits if trusted(h)
                 and (not unknown or self.index.coverage(query, self.index_of[h.id]) >= UNKNOWN_WORD_COVERAGE)]
         hits = hits[:how_many]
-        if hits and wants_definition and not (wanted - {DESCRIPTION}):
-            card = self.card(hits[0], ranked, trusted)
-            if len(card) > 1:
-                return Answer(entries=card, question=question, sections=True)
         if hits:
             return Answer(entries=hits, question=question)
         if not self.in_scope(query):

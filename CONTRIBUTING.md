@@ -92,14 +92,9 @@ macOS/Linux:
 source .venv/bin/activate
 ```
 
-Install dependencies:
-
-```bash
-python -m pip install --upgrade pip
-pip install -r requirements.txt
-```
-
-If a dependency installation fails, report the Python version, operating system, full error, and command used. Do not silently change shared dependency versions.
+The current Kordi chatbot uses only Python's standard library, so no package
+installation is needed. Use the repository's `unittest` command before opening
+a pull request. Ask the team before adding a framework or external service.
 
 ## 5. Daily workflow: branch, commit, push, and pull request
 
@@ -167,7 +162,7 @@ Examples:
 
 ```bash
 git commit -m "feat: add processed text ingestion"
-git commit -m "feat: implement ChromaDB retrieval"
+git commit -m "feat: add local FAQ retrieval"
 git commit -m "fix: handle empty retrieval results"
 git commit -m "docs: explain Ollama setup"
 git commit -m "test: add unanswerable RAG questions"

@@ -497,6 +497,23 @@
       overflow-wrap: anywhere;
     }
     .message-row.user .bubble-message { border-radius: 12px 12px 3px 12px; background: var(--forest); border-color: rgba(182, 243, 107, .12); }
+    .followup { display: grid; justify-items: start; gap: 5px; margin-top: 10px; }
+    .followup-label { color: var(--gray); font-size: calc(11px * var(--text-scale)); }
+    .followup-list { display: flex; flex-wrap: wrap; gap: 6px; }
+    .followup-button {
+      max-width: 100%;
+      padding: 7px 11px;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      background: var(--surface-2);
+      color: var(--off-white);
+      cursor: pointer;
+      text-align: left;
+      white-space: normal;
+      overflow-wrap: anywhere;
+      font-size: calc(13px * var(--text-scale));
+    }
+    .followup-button:hover { border-color: var(--leaf); }
     .message-meta.with-mascot {
       display: flex;
       align-items: center;
@@ -931,10 +948,10 @@
   <script>
     const TOPICS = [
       {id:"trees",name:"Forest & Trees",description:"Forests, biodiversity, and tree protection",qs:[
-        {q:"Why are pine trees important to Baguio's environment?"}
+        {q:"What is Preservation and Conservation of Pine Trees and Indigenous Tree Species?"}
       ]},
       {id:"water",name:"Water & Watersheds",description:"Water resources and conservation",qs:[
-        {q:"Why should we protect Baguio's watersheds?"}
+        {q:"How do trees and watersheds connect to the SDGs?"}
       ]},
       {id:"waste",name:"Waste & Recycling",description:"Segregation and responsible waste management",qs:[
         {q:"How should I properly segregate my household waste?"}
@@ -943,7 +960,7 @@
         {q:"How does climate change affect Baguio City?"}
       ]},
       {id:"parks",name:"Eco-action",description:"Practical ways to care for our environment",qs:[
-        {q:"What can I do to help protect Baguio's environment?"}
+        {q:"How do parks and waste programs connect to the SDGs?"}
       ]}
     ];
 
@@ -1351,6 +1368,29 @@
       bubble.className = "bubble-message" + (message.role === "assistant" ? " message-content" : "");
       bubble.textContent = message.text;
       block.appendChild(bubble);
+      const followups = Array.isArray(message.followups)
+        ? message.followups
+        : (typeof message.followup === "string" ? [message.followup] : []);
+      if (message.role === "assistant" && followups.length) {
+        const followup = document.createElement("div");
+        followup.className = "followup";
+        const label = document.createElement("div");
+        label.className = "followup-label";
+        label.textContent = "You could also ask";
+        const list = document.createElement("div");
+        list.className = "followup-list";
+        followups.filter(question => typeof question === "string" && question.trim()).slice(0, 3).forEach(question => {
+          const button = document.createElement("button");
+          button.className = "followup-button";
+          button.type = "button";
+          button.textContent = question;
+          button.setAttribute("aria-label", "Ask follow-up: " + question);
+          button.addEventListener("click", () => sendQuestion(question, document.getElementById("chatInput")));
+          list.appendChild(button);
+        });
+        if (list.childElementCount) followup.append(label, list);
+        if (list.childElementCount) block.appendChild(followup);
+      }
       const time = document.createElement("div");
       time.className = "message-time";
       time.hidden = !settings.showTimestamps;
@@ -1495,6 +1535,7 @@
           text:data.answer,
           grounded:Boolean(data.grounded),
           sources:Array.isArray(data.sources) ? data.sources : [],
+          followups:Array.isArray(data.followups) ? data.followups.filter(question => typeof question === "string").slice(0, 3) : [],
           id:makeId(),
           userMessage:question
         }, true, conversation);
@@ -1615,6 +1656,9 @@
         message.text = data.answer;
         message.grounded = Boolean(data.grounded);
         message.sources = Array.isArray(data.sources) ? data.sources : [];
+        message.followups = Array.isArray(data.followups)
+          ? data.followups.filter(question => typeof question === "string").slice(0, 3)
+          : [];
         message.createdAt = new Date().toISOString();
         message.regenerating = false;
         if (targetConversation) targetConversation.updatedAt = message.createdAt;
@@ -1854,7 +1898,9 @@
     document.addEventListener("keydown", event => { if (event.key === "Escape") closeSearch(); });
 
     window.addEventListener("load", () => {
-      document.getElementById("loadingScreen").classList.add("done");
+      setTimeout(() => {
+        document.getElementById("loadingScreen").classList.add("done");
+      }, 3650); // 4 seconds including the .35-second fade-out.
     });
 
     function renderSearch(query) {

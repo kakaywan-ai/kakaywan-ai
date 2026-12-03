@@ -1,5 +1,10 @@
 # Project Kakaywán AI — Team Roles, Tasks, and Two-Week Plan
 
+> Implementation note: the current runnable chatbot is the offline, standard-
+> library Kordi system in `kordi/`. Older Ollama, embedding, ChromaDB, `ingest/`,
+> and `api/` items below are retained as planning history; they are not required
+> to run the current chatbot.
+
 ## Project goal
 
 Build a working, grounded RAG chatbot prototype named **Kordi** for Baguio City eco-literacy and climate action. The system should retrieve from approved official documents, cite the evidence it uses, and fall back when evidence is insufficient.

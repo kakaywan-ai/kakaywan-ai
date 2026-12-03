@@ -19,9 +19,18 @@ Each document starts with a marker line and ends with another, for example `LCCA
 To add another document, add its markers and a heading rule in `kordi/build_kb.py` (`DOCUMENTS` and `heading_of`), then rebuild.
 
 
-## Tidying processed.txt
+## Maintaining processed.txt
 
-`python -m kordi.clean_data` reads `data/processed.txt` and writes `data/processed_clean.txt` (duplicates, bare headings and the reference list removed, spacing normalised, topics A-Z) plus `data/removed_entries.txt` listing everything it removed. Nothing is reworded. Copy `processed_clean.txt` over `processed.txt`, then run `python -m kordi.build_kb`. These data files are git-ignored: the sources are still pending approval.
+Edit `data/processed.txt` as UTF-8 and preserve the source text in each answer.
+After a change, run `python -m kordi --rebuild` to validate the entries and
+refresh the ignored `knowledge_base.json` cache. Do not use a cleaner that
+silently removes or rewrites source information.
+
+FAQ cards store trigger phrases, alternate questions, and related FAQ IDs in
+their `Trigger Words` entry. The local matcher uses these fields to find answers
+and suggest follow-up questions; it does not return the metadata as an answer.
+Sensitive-content trigger terms are maintained separately in
+[`kordi/safety.py`](../kordi/safety.py).
 
 
 ## Organizing processed.txt into topic cards

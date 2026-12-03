@@ -20,12 +20,6 @@ def show(bot: Kordi, answer, start: int = 0) -> None:
     if not answer.found:
         print(f"\nKordi: {answer.message}\n")
         return
-    if answer.sections:
-        print(f"\nKordi: {answer.entries[0].topic}")
-        for e in answer.entries:
-            print(f"\n[{e.category}]\n{bot.format(e)}")
-        print()
-        return
     print(f"\nKordi:\n{bot.format(answer.entries[start])}\n")
     if start + 1 < len(answer.entries):
         print("  (type 'more' for the next closest passage)\n")

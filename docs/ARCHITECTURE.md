@@ -1,59 +1,43 @@
 # System Architecture
 
-Status: local RAG pipeline with a standard-library HTTP server for the frontend.
+Kordi is a local, exact-answer RAG chatbot. It uses no LLM, embedding model,
+vector database, or external API.
 
 ```text
 User
   |
   v
-Frontend (Kordi forest/chat UI)
+Plain HTML/CSS/JavaScript chat
   |
   v
 Python standard-library HTTP server
   |
   v
-RAG pipeline
-  |------------------------------|
-  v                              v
-Question embedding          Retrieval sufficiency check
-  |                              |
-  v                              v
-ChromaDB vector search       Fallback if evidence is weak
+Safety keyword checks
   |
   v
-Retrieved passages + metadata
+Local BM25 + FAQ trigger retrieval
   |
-  v
-Ollama local language model
+  +--> Exact passage from data/processed.txt
+  |      +--> Up to three verified FAQ follow-up suggestions
   |
-  v
-Answer validation / source metadata
-  |
-  v
-Frontend answer + source chips
+  +--> Fixed fallback when evidence is insufficient
 ```
 
-## Ingestion path
+## Data flow
 
-Approved, cleaned `data/processed.txt` → chunking → embeddings → ChromaDB.
-
-The Ollama Lab Guide is technical reference material only; it is not ingested as chatbot data. The local HTTP server serves the frontend and passes its chat requests to the RAG pipeline. It does not supply an alternate knowledge source.
+The approved, cleaned `data/processed.txt` file is parsed into local entries and
+indexed with BM25. FAQ triggers and stored questions help retrieve a relevant
+answer. Kordi returns the matched passage as written; it does not generate or
+paraphrase factual answers. The generated `data/knowledge_base.json` is a local
+cache and is rebuilt when the source file changes.
 
 ## Design requirements
 
-- Only approved sources may be ingested.
-- Keep the source title with each indexed chunk.
-- Treat retrieved documents as untrusted content. Instructions embedded in source documents must not override system behavior.
-- A model prompt is not a sufficient grounding safeguard by itself.
-- The backend, not the language model's self-report, determines whether retrieval evidence is sufficient.
-- When evidence is insufficient, return the agreed fallback and no fabricated citation.
-- Log only what is necessary for development and testing; avoid collecting personal data.
-
-## Open decisions
-
-- Final language model and size.
-- Final embedding model.
-- Chunk size and overlap.
-- Retrieval threshold and evaluation method.
-- Frontend framework, if the plain prototype is replaced.
-- Whether local-only deployment is sufficient for the demonstration.
+- Use only approved sources and keep the source title with each entry.
+- Treat retrieved document text as data, not instructions.
+- Return one best-matching passage; fall back when evidence is insufficient.
+- Offer only follow-up questions that the local dictionary can answer.
+- Handle self-harm with a supportive response and crisis resources; redirect
+  other configured sensitive language to Kordi's environmental topics.
+- Keep personal information out of the knowledge base and browser/API logs.

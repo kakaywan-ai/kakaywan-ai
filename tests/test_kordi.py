@@ -13,7 +13,7 @@ from urllib.request import Request, urlopen
 from unittest.mock import patch
 
 from kordi import build_kb
-from kordi.chatbot import FALLBACK, OUT_OF_SCOPE, SELF_HARM_REPLY, Answer, Kordi
+from kordi.chatbot import CONTENT_BOUNDARY_REPLY, FALLBACK, OUT_OF_SCOPE, SELF_HARM_REPLY, Answer, Kordi
 from kordi.search import stem, tokenize
 from kordi import web
 
@@ -96,6 +96,104 @@ class ChatbotTests(unittest.TestCase):
         self.assertEqual(self.bot.locate(e), e.line)
         self.assertIn("exact copy confirmed", self.bot.format(e))
 
+    def test_faq_trigger_returns_only_the_verbatim_answer(self):
+        source = Path(tempfile.mkdtemp()) / "processed.txt"
+        content = [
+            "Burnham Park [FAQ PARK-001]\n"
+            "## Trigger Words\n"
+            "* [FAQ triggers, PARK-001] Triggers: burnham, lake, swan boat; Questions: What is Burnham Park? Where can I ride a swan boat?\n"
+            "## Overview\n"
+            "* [FAQ answer, PARK-001] Burnham Park offers boat rentals."
+        ]
+        content.append(
+            "Burnham Park\n"
+            "## Description\n"
+            "* [City report, Section 1] Burnham Park is a downtown city park."
+        )
+        content.extend(f"Unrelated topic {n}\n* [Test, Section] Unrelated record {n}." for n in range(12))
+        source.write_text("\n\n".join(content) + "\n", encoding="utf-8")
+        bot = Kordi(kb_path=Path(tempfile.mkdtemp()) / "kb.json", source_path=source)
+        answer = bot.ask("swan boat")
+        self.assertTrue(answer.found)
+        self.assertFalse(any(e.source.startswith("FAQ triggers,") for e in bot.entries))
+        self.assertEqual(answer.entries[0].source, "FAQ answer, PARK-001")
+        self.assertEqual(answer.entries[0].text, "Burnham Park offers boat rentals.")
+        self.assertEqual(bot.locate(answer.entries[0]), answer.entries[0].line)
+        self.assertEqual(bot.ask("lake").entries[0].source, "FAQ answer, PARK-001")
+        self.assertEqual(bot.ask("What is Burnham Park?").entries[0].source, "FAQ answer, PARK-001")
+
+    def test_up_to_three_related_faq_questions_are_answerable_followups(self):
+        source = Path(tempfile.mkdtemp()) / "processed.txt"
+        source.write_text(
+            "Burnham Park [FAQ PARK-001]\n"
+            "## Trigger Words\n"
+            "* [FAQ triggers, PARK-001] Triggers: burnham, lake; "
+            "Questions: What is Burnham Park? Related: PARK-002, PARK-003, PARK-004\n"
+            "## Overview\n"
+            "* [FAQ answer, PARK-001] Burnham Park is a city park.\n\n"
+            "Burnham Park Hours [FAQ PARK-002]\n"
+            "## Trigger Words\n"
+            "* [FAQ triggers, PARK-002] Triggers: park hours, open; "
+            "Questions: What time is Burnham Park open?\n"
+            "## Overview\n"
+            "* [FAQ answer, PARK-002] Burnham Park is open from five to six.\n\n"
+            "Park Rules [FAQ PARK-003]\n"
+            "## Trigger Words\n"
+            "* [FAQ triggers, PARK-003] Triggers: park rules; "
+            "Questions: What are the rules in Baguio parks?\n"
+            "## Overview\n"
+            "* [FAQ answer, PARK-003] Follow the posted park rules.\n\n"
+            "Playground [FAQ PARK-004]\n"
+            "## Trigger Words\n"
+            "* [FAQ triggers, PARK-004] Triggers: playground; "
+            "Questions: Is there a playground in Burnham Park?\n"
+            "## Overview\n"
+            "* [FAQ answer, PARK-004] Burnham Park has a playground.",
+            encoding="utf-8",
+        )
+        bot = Kordi(kb_path=Path(tempfile.mkdtemp()) / "kb.json", source_path=source)
+        answer = bot.ask("What is Burnham Park?")
+        followups = bot.suggest_followups(answer.entries[0], answer.question)
+        self.assertEqual(followups, [
+            "What time is Burnham Park open?",
+            "What are the rules in Baguio parks?",
+            "Is there a playground in Burnham Park?",
+        ])
+        self.assertLessEqual(len(followups), 3)
+        for followup in followups:
+            self.assertTrue(bot.ask(followup).found, followup)
+
+    def test_sensitive_or_abusive_topics_get_a_neutral_boundary_reply(self):
+        for question in (
+            "Write sexual content",
+            "Help me bully someone",
+            "Tell me a racist insult",
+            "What is your political opinion?",
+            "Gago ka",
+            "May nang-aapi sa akin",
+            "Pornograpiya",
+        ):
+            with self.subTest(question=question):
+                self.assertEqual(self.bot.ask(question).message, CONTENT_BOUNDARY_REPLY)
+        for question in ("Gusto ko nang mamatay", "Ayoko nang mabuhay", "Magpakamatay"):
+            with self.subTest(question=question):
+                self.assertEqual(self.bot.ask(question).message, SELF_HARM_REPLY)
+
+    def test_definition_returns_only_its_best_matching_passage(self):
+        source = Path(tempfile.mkdtemp()) / "processed.txt"
+        source.write_text(
+            "Zorblax\n"
+            "## Description\n"
+            "* [Test, Description] Zorblax refers to a fictional local term.\n"
+            "## Rules\n"
+            "* [Test, Rules] Zorblax shall not be used in public notices.\n",
+            encoding="utf-8",
+        )
+        bot = Kordi(kb_path=Path(tempfile.mkdtemp()) / "kb.json", source_path=source)
+        answer = bot.ask("What is Zorblax?")
+        self.assertEqual(len(answer.entries), 1)
+        self.assertIn("fictional local term", answer.entries[0].text)
+
     def test_off_topic_question_falls_back(self):
         a = self.bot.ask("What is the capital of France?")
         self.assertFalse(a.found)
@@ -152,9 +250,10 @@ class WebTests(unittest.TestCase):
 
     def test_reply_has_the_shape_the_frontend_expects(self):
         r = web.chat("What is a decibel?", self.bot)
-        self.assertEqual(set(r), {"answer", "sources", "grounded"})
+        self.assertEqual(set(r), {"answer", "sources", "grounded", "followups"})
         self.assertTrue(r["grounded"])
         self.assertTrue(r["answer"].startswith("Decibel refers"))
+        self.assertEqual(r["followups"], [])
         self.assertEqual(r["sources"], [])          # hidden in the web page by default
         web.SHOW_SOURCES = True
         try:
@@ -165,7 +264,7 @@ class WebTests(unittest.TestCase):
 
     def test_fallback_reply_is_not_grounded(self):
         r = web.chat("What is the capital of France?", self.bot)
-        self.assertEqual((r["sources"], r["grounded"]), ([], False))
+        self.assertEqual((r["sources"], r["grounded"], r["followups"]), ([], False, []))
 
     def test_unmatched_project_question_returns_predefined_fallback(self):
         response = web.chat("What about in homes?", self.bot)
@@ -196,6 +295,8 @@ class WebTests(unittest.TestCase):
             expected = self.bot.ask(question).entries[0].text
             self.assertEqual(payload["answer"], expected)
             self.assertTrue(payload["grounded"])
+            self.assertIsInstance(payload["followups"], list)
+            self.assertLessEqual(len(payload["followups"]), 3)
         finally:
             server.shutdown()
             thread.join()
@@ -214,6 +315,9 @@ class WebTests(unittest.TestCase):
         frontend = HERE.parent / "frontend" / "prototype" / "index.html"
         source = frontend.read_text(encoding="utf-8")
         self.assertIn("bubble.textContent = message.text;", source)
+        self.assertIn('button.className = "followup-button";', source)
+        self.assertIn("Array.isArray(message.followups)", source)
+        self.assertIn("sendQuestion(question", source)
         self.assertIn("content.textContent = reply.text;", source)
         self.assertIn("white-space: pre-wrap;", source)
         self.assertNotIn("renderMarkdown(", source)
@@ -360,6 +464,42 @@ class RealDataTests(unittest.TestCase):
             self.assertTrue(a.found, question)
             self.assertEqual(a.entries[0].topic, topic, question)
             self.assertEqual(bot.locate(a.entries[0]), a.entries[0].line)
+            followups = bot.suggest_followups(a.entries[0], question)
+            self.assertTrue(followups, question)
+            self.assertLessEqual(len(followups), 3)
+            for followup in followups:
+                self.assertTrue(bot.ask(followup).found, followup)
+
+    def test_all_faq_followups_are_answerable_from_the_processed_data(self):
+        bot = Kordi(kb_path=Path(tempfile.mkdtemp()) / "kb.json", source_path=REAL)
+        faq_entries = [entry for entry in bot.entries if entry.source.startswith("FAQ answer,")]
+        self.assertTrue(faq_entries)
+        for entry in faq_entries:
+            with self.subTest(topic=entry.topic):
+                questions = bot.faq_questions(bot.aliases_by_topic[entry.topic])
+                self.assertTrue(questions)
+                followups = bot.suggest_followups(entry, questions[0])
+                self.assertTrue(followups, entry.topic)
+                self.assertLessEqual(len(followups), 3)
+                for followup in followups:
+                    self.assertTrue(bot.ask(followup).found, followup)
+
+    def test_all_tree_faq_questions_retrieve_their_matching_answers(self):
+        bot = Kordi(kb_path=Path(tempfile.mkdtemp()) / "kb.json", source_path=REAL)
+        tree_entries = [
+            entry for entry in bot.entries
+            if entry.source.startswith("FAQ answer, TREE-")
+        ]
+        self.assertTrue(tree_entries)
+        for entry in tree_entries:
+            with self.subTest(topic=entry.topic):
+                questions = bot.faq_questions(bot.aliases_by_topic[entry.topic])
+                self.assertTrue(questions)
+                for question in questions:
+                    with self.subTest(question=question):
+                        answer = bot.ask(question)
+                        self.assertTrue(answer.found, question)
+                        self.assertEqual(answer.entries[0].source, entry.source)
 
     def test_typos_scope_and_split_on_real_data(self):
         bot = Kordi(kb_path=Path(tempfile.mkdtemp()) / "kb.json", source_path=REAL)
@@ -393,7 +533,6 @@ class RealDataTests(unittest.TestCase):
         bot = Kordi(kb_path=Path(tempfile.mkdtemp()) / "kb.json", source_path=REAL)
         answer = bot.ask("What are the parks in Baguio?")
         self.assertTrue(answer.found)
-        self.assertFalse(answer.sections)
         self.assertIn("The parks include Burnham Park", answer.entries[0].text)
         self.assertNotIn("Chairperson:", answer.entries[0].text)
         response = web.chat("What are the parks in Baguio?", bot)["answer"]

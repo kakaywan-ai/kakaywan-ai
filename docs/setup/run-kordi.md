@@ -1,23 +1,37 @@
-# Run Kordi locally (gemma3:4b)
+# Run Kordi locally
 
-1. Install Ollama, then `ollama pull gemma3:4b` (about 3.4 GB at 4-bit; needs roughly 6 GB free RAM/VRAM).
-2. `python -m venv .venv` and activate it, then `pip install -r requirements.txt`.
-3. Pull the embedding model: `ollama pull nomic-embed-text`.
-4. Put the approved, cleaned text in `data/processed.txt` (git-ignored). The Lab Guide is reference material, not a chatbot data source.
-5. Index the source: `python -m ingest.ingest --source data/processed.txt --reset`.
-6. Start the local frontend and RAG server: `python -m api.main`, then open http://127.0.0.1:8000.
-7. Check status at http://127.0.0.1:8000/api/health (Ollama status and chunks indexed).
-8. Run tests: `python -m pytest -q tests`.
+Kordi uses Python's standard library. No framework, model, or package install is
+required.
 
-Optional Kordi model: `ollama create kordi -f llm/Modelfile`, then set
-`$env:OLLAMA_MODEL = "kordi"` in PowerShell before starting the server.
+1. Put the approved, cleaned UTF-8 text in `data/processed.txt` (it is ignored
+   by Git).
+2. Optionally create and activate a virtual environment:
+
+   ```powershell
+   python -m venv .venv
+   .venv\Scripts\Activate.ps1
+   ```
+
+3. Start the terminal chatbot or web app:
+
+   ```powershell
+   python -m kordi
+   python -m kordi.web
+   ```
+
+4. Open http://127.0.0.1:8000. Check the local server at
+   http://127.0.0.1:8000/api/health.
+5. Run tests with `python -m unittest discover -s tests -v`.
+
+Rebuild the local knowledge cache after changing the processed source with
+`python -m kordi --rebuild`.
 
 ## Frontend data and threads
 
-The prototype stores conversation history, saved responses, threads, and interface
-preferences in the current browser's local storage. This data is not synchronized
-to the server and is lost if that browser's site data is cleared. Like/dislike
-feedback is also local and is not submitted to an API.
+The prototype stores conversation history, saved responses, threads, and
+interface preferences in the current browser's local storage. This data is not
+synchronized to the server and is lost if that browser's site data is cleared.
+Like/dislike feedback is also local and is not submitted to an API.
 
 Thread follow-ups use the local `/api/chat` endpoint. The frontend includes a
 short excerpt of the parent response and recent thread replies within the API's
@@ -25,5 +39,8 @@ short excerpt of the parent response and recent thread replies within the API's
 provide multi-turn thread context, so thread records remain browser-local.
 
 ## How a question flows
-question -> embed -> ChromaDB top-k -> similarity check (`MIN_SIMILARITY`) -> gemma3:4b with only the passing passages -> answer + sources.
-If no passage passes the check, or the model replies `[[NO_ANSWER]]`, the API returns the fallback with `grounded: false` and no sources. `grounded` is set by the backend, never by the model.
+
+The local server checks configured safety terms, searches the processed entries
+with BM25 and FAQ triggers, then returns the best matching passage or a fixed
+fallback. Up to three related follow-up questions are checked against the same
+dictionary. No model or external service is contacted.

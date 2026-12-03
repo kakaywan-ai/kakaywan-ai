@@ -4,72 +4,76 @@
 
 Project Kakaywán AI is a University of Baguio School of Information Technology project. Its assistant, **Kordi**, is intended to help users find information about Baguio City's environment, waste management, parks, trees, watersheds, and climate action.
 
-Kordi uses Retrieval-Augmented Generation (RAG): the system retrieves relevant passages from an approved collection of official documents and supplies those passages to a language model when answering. The goal is to make answers traceable to sources, not to claim that an AI model can never hallucinate.
+Kordi's dictionary chatbot uses local keyword retrieval (BM25) and FAQ trigger phrases to find a matching entry in `data/processed.txt`. It returns the stored answer text verbatim or a fallback when evidence is insufficient. This path does not use an LLM, embeddings, a vector database, or an external API.
 
 ## Project status
 
-The repository includes a local RAG pipeline, text ingestion, a standard-library
-HTTP server for the frontend, and a local Ollama client. Use an approved text
-source, build its ChromaDB index, and evaluate retrieval and answer grounding
-before relying on the chatbot.
+The current chatbot uses local BM25 retrieval and deterministic rules. It runs
+with Python's standard library and does not require a separate model or vector
+database service.
 
 ## Core goals
 
 - Build a curated knowledge base from documents that the team is authorized to use.
-- Retrieve relevant passages for each user question.
-- Show the indexed source document.
-- Return a clear fallback when the retrieved evidence is missing, weak, or insufficient.
+- Match user questions against source entries and their trigger words.
+- Return the exact stored answer and source location.
+- Show up to three related, answerable follow-up questions from the local data.
+- Keep responses emoji-free; respond supportively to self-harm mentions and redirect sexual, hateful, harassing, or bullying requests.
+- Fall back when the retrieved evidence is missing or weak.
 - Keep the system privacy-conscious and exclude citizen complaint logs and personal records.
 - Make the interface accessible to both residents and visitors.
 
-**Important limitation:** prompts and RAG do not guarantee hallucination-free output. The team must implement retrieval sufficiency checks, source attribution, fallback behavior, testing, and human review.
+**Important limitation:** lexical matching can miss paraphrases or choose an incomplete source. Keep trigger phrases specific, review factual answers and dates, and test fallback behavior. Exact-copy answers avoid generated wording but do not guarantee that the source data itself is correct.
 
 ## Technology
 
 | Layer | Tools |
 |---|---|
-| Local frontend server | Python standard-library HTTP server (no FastAPI) |
-| Local model serving | Ollama |
-| Candidate language models | Gemma 3 and Llama 3 variants, selected after hardware and quality tests |
-| Embeddings | Ollama (`nomic-embed-text` by default) |
-| Vector store | ChromaDB |
+| Local chatbot and frontend server | Python standard library |
+| Retrieval | Local BM25 keyword search and FAQ trigger phrases |
+| Answer generation | None; exact answer text is copied from the matched entry |
+| External services | None required by the dictionary chatbot |
 | Data input | Approved, cleaned UTF-8 text at `data/processed.txt` |
-| Frontend | Existing HTML/CSS/JavaScript prototype initially; framework decision to be confirmed by the team |
-| Testing | pytest and local HTTP/RAG tests |
+| Frontend | Plain HTML, CSS, and JavaScript |
+| Testing | Python `unittest` and local HTTP tests |
 
-The team must record the exact versions that are tested together. Do not assume every package version is compatible.
+## Safety trigger lists
+
+The editable English and Tagalog safety keywords are in
+[`kordi/safety.py`](kordi/safety.py), grouped in `TRIGGER_WORDS`. Add new words
+or phrases to the relevant category there. Self-harm phrases are checked first
+so Kordi can respond with support resources before redirecting to its usual
+environmental topics. Restart Kordi after editing the list. Matching is local
+and does not send messages to an API.
 
 ## Repository map
 
 ```text
 kakaywan-ai/
-├── api/                 Standard-library local HTTP server for the frontend
+├── kordi/               Offline chatbot, retrieval, parser, and local web server
 ├── data/
-│   ├── SOURCES.md       Register of approved sources
-│   └── processed.txt    Local, cleaned text file (git-ignored; add it yourself)
-├── docs/                Public technical documentation
-├── eval/                Test questions, metrics, and results
-├── frontend/
-│   └── prototype/       Initial clickable forest UI
-├── ingest/              Text loading and chunking
-├── rag/                 Embeddings, retrieval, grounding, and guardrails
+│   ├── SOURCES.md       Approved-source register
+│   └── processed.txt    Local knowledge source (git-ignored)
+├── frontend/            Plain HTML/CSS/JavaScript chat interface
+├── tests/               Unit tests and synthetic test data
+├── eval/                Local retrieval evaluation questions and runner
+├── docs/                Setup, data, and technical documentation
 ├── .github/             Issue and pull-request templates
 ├── CONTRIBUTING.md      Git workflow and collaboration rules
-└── TASKS.md             Roles, deliverables, and project schedule
+└── TASKS.md             Team roles, deliverables, and project plan
 ```
 
 ## Quick start
 
 1. Install Git and a supported Python version agreed by the team.
-2. Install Ollama from [ollama.com](https://ollama.com).
-3. Clone the repository:
+2. Clone the repository:
 
 ```bash
 git clone https://github.com/<organization>/kakaywan-ai.git
 cd kakaywan-ai
 ```
 
-4. Create and activate a virtual environment:
+3. Create and activate a virtual environment:
 
 ```bash
 python -m venv .venv
@@ -87,38 +91,23 @@ macOS/Linux:
 source .venv/bin/activate
 ```
 
-5. Install the current dependencies:
-
-```bash
-python -m pip install --upgrade pip
-pip install -r requirements.txt
-```
-
-6. Place the approved, cleaned UTF-8 text at `data/processed.txt`. This is the
-only chatbot data file; the Ollama Lab Guide is reference material, not data.
-Pull the chat and embedding models, then build the local RAG index and start
-the frontend server:
+4. Place the approved, cleaned UTF-8 text at `data/processed.txt`. Then start
+the terminal chatbot or local web server:
 
 ```powershell
-ollama pull gemma3:4b
-ollama pull nomic-embed-text
-python -m ingest.ingest --source data/processed.txt --reset
-python -m api.main
+python -m kordi
+python -m kordi.web
 ```
 
-Open `http://127.0.0.1:8000`. The frontend sends each question to the local
-server, which runs the safety check, Chroma retrieval, evidence threshold, and
-Ollama generation. The answer model gets only retrieved passages; unsupported
-questions receive the fallback.
+Open `http://127.0.0.1:8000` for the web app. Questions are matched locally;
+answers are copied from `processed.txt`, and unsupported questions receive the
+fallback. No package installation, model download, or external service is needed.
 
-7. Check available model and hardware capacity before downloading a model. For a lightweight chat-model test:
+Run the test suite with:
 
-```bash
-ollama pull gemma3:1b
-ollama run gemma3:1b
+```powershell
+python -m unittest discover -s tests -v
 ```
-
-Model availability and hardware requirements can change. The team should compare candidate models on the actual development machines before choosing the final model.
 
 ## Team and role ownership
 
@@ -169,9 +158,18 @@ Response when sufficient evidence is retrieved:
       "document": "Document title"
     }
   ],
-  "grounded": true
+  "grounded": true,
+  "followups": [
+    "What time is Burnham Park open?",
+    "What are the rules in Baguio parks?",
+    "Is there a playground in Burnham Park?"
+  ]
 }
 ```
+
+The frontend displays up to three `followups` as clickable questions. Each
+suggestion is checked against the local dictionary and uses the same lookup
+when clicked. The list is empty when no related, answerable question is available.
 
 Response when evidence is insufficient:
 
@@ -179,11 +177,12 @@ Response when evidence is insufficient:
 {
   "answer": "I couldn't find supporting information for that in the sources currently available. Try rephrasing it or asking about a topic covered by the sources.",
   "sources": [],
-  "grounded": false
+  "grounded": false,
+  "followups": []
 }
 ```
 
-Do not set `grounded: true` merely because the language model says it used sources; it must reflect the backend's retrieval checks.
+Set `grounded: true` only when the backend returns a matching entry from the processed source.
 
 ## Evaluation expectations
 

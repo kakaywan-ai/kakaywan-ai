@@ -13,7 +13,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from .chatbot import MAX_QUESTION_CHARS, Answer, Kordi
+from .chatbot import MAX_QUESTION_CHARS, Kordi
 
 ROOT = Path(__file__).resolve().parent.parent
 FRONTEND = ROOT / "frontend" / "prototype"
@@ -39,34 +39,35 @@ def source_label(bot: Kordi, entry, related: bool = False) -> str:
 
 def chat(message: str, bot: Kordi | None = None, context: str | None = None) -> dict:
     """Answer a message. It may hold several questions; each is answered in order.
-    The reply has the shape the frontend expects: answer, sources, grounded."""
+    The reply may include up to three related, answerable follow-up questions."""
     bot = bot or get_bot()
     answers = bot.ask_many(message, context=context)
-
-    def passage_text(answer: Answer) -> str:
-        entries = answer.entries if answer.sections else answer.entries[:1]
-        return "\n\n".join(entry.text for entry in entries)
 
     if len(answers) == 1:
         a = answers[0]
         if not a.found:
-            return {"answer": a.message, "sources": [], "grounded": False}
-        if a.sections:
-            sources = [{"document": source_label(bot, e)} for e in a.entries]
-            return {"answer": passage_text(a), "sources": sources if SHOW_SOURCES else [], "grounded": True}
+            return {"answer": a.message, "sources": [], "grounded": False, "followups": []}
         best, *related = a.entries
         sources = [{"document": source_label(bot, best)}]
         sources += [{"document": source_label(bot, e, related=True)} for e in related]
-        return {"answer": best.text, "sources": sources if SHOW_SOURCES else [], "grounded": True}
-    blocks, sources = [], []
+        return {
+            "answer": best.text,
+            "sources": sources if SHOW_SOURCES else [],
+            "grounded": True,
+            "followups": bot.suggest_followups(best, a.question or message),
+        }
+    blocks, sources, followups = [], [], []
     for n, a in enumerate(answers, 1):
         if a.found:
-            blocks.append(f"{n}. {a.question}\n{passage_text(a)}")
+            blocks.append(f"{n}. {a.question}\n{a.entries[0].text}")
             sources.append({"document": f"{n}. " + source_label(bot, a.entries[0])})
+            for candidate in bot.suggest_followups(a.entries[0], a.question):
+                if candidate not in followups and len(followups) < 3:
+                    followups.append(candidate)
         else:
             blocks.append(f"{n}. {a.question}\n{a.message}")
     return {"answer": "\n\n".join(blocks), "sources": sources if SHOW_SOURCES else [],
-            "grounded": any(a.found for a in answers)}
+            "grounded": any(a.found for a in answers), "followups": followups}
 
 
 class KordiRequestHandler(SimpleHTTPRequestHandler):

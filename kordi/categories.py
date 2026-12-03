@@ -25,8 +25,9 @@ PROGRAMS = "Programs and Projects"
 HAZARDS = "Hazards and Risks"
 DATA = "Data and Tables"
 OVERVIEW = "Overview"
+TRIGGERS = "Trigger Words"
 
-ORDER = [DESCRIPTION, RULES, PENALTIES, DUTIES, PROGRAMS, HAZARDS, DATA, OVERVIEW]
+ORDER = [TRIGGERS, DESCRIPTION, RULES, PENALTIES, DUTIES, PROGRAMS, HAZARDS, DATA, OVERVIEW]
 
 _DEFINES = re.compile(r"\b(means?|refers? to|shall refer to|is defined as|are defined as|is an? |are the )\b")
 _ACRONYM = re.compile(r"^[A-Z0-9&/.\-]{2,12} - ")

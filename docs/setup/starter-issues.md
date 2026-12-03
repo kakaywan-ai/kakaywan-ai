@@ -2,6 +2,11 @@
 
 Create one issue per task, add an owner, label, and acceptance criteria. Do not assign all tasks to one person.
 
+> These starter issues preserve the original project plan. The current runnable
+> chatbot is the offline BM25 system described in the README; Ollama, embeddings,
+> ChromaDB, and model-client tasks are not current runtime requirements. Revisit
+> them only if the team intentionally approves an architecture change.
+
 ## Team Leader
 1. Configure public repository, team access, `main` ruleset, labels, and Project board.
 2. Create architecture and RAG data-flow diagrams.

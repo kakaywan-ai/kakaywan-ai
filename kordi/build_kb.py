@@ -1,25 +1,4 @@
-"""Build the knowledge dictionary from either processed data file.
 
-Run:  python -m kordi.build_kb
-
-processed.txt is already organized as a dictionary. Each block is:
-
-    Topic heading                                  <- the dictionary key
-    * [Document, Section] entry text ...           <- one entry
-      indented continuation line of the same entry
-    * [Document, Section] next entry ...
-
-Blocks are separated by a blank line. A heading that ends with "(continued)" is
-the same topic as the heading without it, so its entries are merged under one key.
-
-data/knowledge_base.json has the shape:
-
-    topics -> topic -> [ {id, line, source, document, topic_line, text}, ... ]
-
-`text` is copied character-for-character from the selected source file, and `line`
-is the line of the "* [source]" marker, so any answer can be looked up exactly.
-Nothing is generated, summarized or reworded.
-"""
 from __future__ import annotations
 
 import hashlib
