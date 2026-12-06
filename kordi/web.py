@@ -67,7 +67,7 @@ def chat(message: str, bot: Kordi | None = None, context: str | None = None) -> 
         else:
             blocks.append(f"{n}. {a.question}\n{a.message}")
     return {"answer": "\n\n".join(blocks), "sources": sources if SHOW_SOURCES else [],
-            "grounded": any(a.found for a in answers), "followups": followups}
+            "grounded": all(a.found for a in answers), "followups": followups}
 
 
 class KordiRequestHandler(SimpleHTTPRequestHandler):

@@ -27,10 +27,14 @@ Local BM25 + FAQ trigger retrieval
 ## Data flow
 
 The approved, cleaned `data/processed.txt` file is parsed into local entries and
-indexed with BM25. FAQ triggers and stored questions help retrieve a relevant
-answer. Kordi returns the matched passage as written; it does not generate or
-paraphrase factual answers. The generated `data/knowledge_base.json` is a local
-cache and is rebuilt when the source file changes.
+indexed with BM25. Query words are normalized before stopword filtering, and
+answer-intent evidence (such as rules or fees) is scored alongside topic terms.
+FAQ trigger terms can indicate both a topic and an answer intent. Repeated copies
+of the same source passage share document-frequency statistics while retaining
+their topic associations. Kordi returns the matched passage as written; it does
+not generate or paraphrase factual answers. The generated
+`data/knowledge_base.json` is a local cache and is rebuilt when the source file
+changes.
 
 ## Design requirements
 

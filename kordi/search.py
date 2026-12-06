@@ -17,7 +17,7 @@ my no nor not now of off on once only or other our out over own same she should 
 than that the their them then there these they this those through to too under until up very
 was we were what when where which while who whom why will with would you your yours
 tell please say know want need get give explain describe kordi hi hello hey whats thats stand stands become becomes becoming go goes going got let lets
-baguio rule rules work works working
+baguio using work works working
 """.split())
 
 # Everyday words people use for terms that the documents word differently.
@@ -68,7 +68,9 @@ def tokenize(text: str, expand: bool = False) -> list[str]:
             w = SYNONYMS.get(w, w)
         if w in STOPWORDS or len(w) < 2:
             continue
-        out.append(stem(w))
+        w = stem(w)
+        if w not in STOPWORDS:
+            out.append(w)
     return out
 
 
@@ -76,18 +78,30 @@ class BM25:
     """Classic BM25 ranking with a small bonus for matching two-word phrases."""
 
     def __init__(self, documents: list[list[str]], headings: list[list[str]] | None = None,
-                 k1: float = 1.5, b: float = 0.6, lead: int = 12):
+                 k1: float = 1.5, b: float = 0.6, lead: int = 12,
+                 document_ids: list[str] | None = None):
+        if document_ids is not None and len(document_ids) != len(documents):
+            raise ValueError("document_ids must have one id per document")
         self.k1, self.b = k1, b
         self.headings = [set(h) for h in (headings or [[] for _ in documents])]
         self.leads = [set(d[:lead]) for d in documents]
         self.docs = documents
         self.tf = [Counter(d) for d in documents]
         self.lengths = [len(d) for d in documents]
-        self.avg_len = sum(self.lengths) / max(len(documents), 1)
+        ids = document_ids if document_ids is not None else [str(i) for i in range(len(documents))]
+        unique_terms: dict[str, set[str]] = {}
+        unique_lengths: dict[str, list[int]] = {}
+        for doc_id, counts, length in zip(ids, self.tf, self.lengths):
+            unique_terms.setdefault(doc_id, set()).update(counts)
+            unique_lengths.setdefault(doc_id, []).append(length)
+        self.avg_len = (
+            sum(sum(lengths) / len(lengths) for lengths in unique_lengths.values())
+            / max(len(unique_lengths), 1)
+        )
         df: Counter = Counter()
-        for counts in self.tf:
-            df.update(counts.keys())
-        n = len(documents)
+        for terms in unique_terms.values():
+            df.update(terms)
+        n = len(unique_terms)
         self.idf = {t: math.log(1 + (n - f + 0.5) / (f + 0.5)) for t, f in df.items()}
         self.max_idf = max(self.idf.values()) if self.idf else 1.0
         self.bigrams = [set(zip(d, d[1:])) for d in documents]
