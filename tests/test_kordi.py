@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 from kordi import build_kb
 from kordi.chatbot import CONTENT_BOUNDARY_REPLY, FALLBACK, OUT_OF_SCOPE, SELF_HARM_REPLY, Answer, Kordi
-from kordi.search import stem, tokenize
+from kordi.search import BM25, stem, tokenize
 from kordi import web
 
 HERE = Path(__file__).resolve().parent
@@ -356,6 +356,12 @@ class MultiQuestionTests(unittest.TestCase):
         finally:
             web.SHOW_SOURCES = False
 
+    def test_mixed_answer_and_fallback_is_not_fully_grounded(self):
+        response = web.chat("What is the capital of France? / What is a decibel?", self.bot)
+        self.assertIn("That question isn't about this project.", response["answer"])
+        self.assertTrue(response["answer"].endswith(self.bot.ask("What is a decibel?").entries[0].text))
+        self.assertFalse(response["grounded"])
+
 
 class TypoTests(unittest.TestCase):
     @classmethod
@@ -431,6 +437,17 @@ class SearchTests(unittest.TestCase):
     def test_stemming_and_synonyms(self):
         self.assertEqual(stem("permits"), stem("permit"))
         self.assertIn(stem("waste"), tokenize("garbage", expand=True))
+
+    def test_stemmed_stopwords_are_removed_but_rule_intent_is_preserved(self):
+        self.assertNotIn("baguio", tokenize("Baguio's watersheds"))
+        self.assertEqual(tokenize("rules"), ["rule"])
+
+    def test_duplicate_source_documents_do_not_inflate_bm25_idf(self):
+        passage = ["park", "rules", "burnham"]
+        single = BM25([passage])
+        repeated = BM25([passage, passage], document_ids=["same", "same"])
+        self.assertEqual(single.idf, repeated.idf)
+        self.assertEqual(single.avg_len, repeated.avg_len)
 
 
 @unittest.skipUnless(REAL.is_file(), "data/processed.txt not present")
@@ -528,6 +545,24 @@ class RealDataTests(unittest.TestCase):
             answer = bot.ask(question)
             self.assertTrue(answer.found, question)
             self.assertIn(evidence.lower(), answer.entries[0].text.lower(), question)
+
+    def test_topic_and_intent_queries_select_the_specific_answer(self):
+        bot = Kordi(kb_path=Path(tempfile.mkdtemp()) / "kb.json", source_path=REAL)
+        cases = [
+            ("burnham park rules", "FAQ answer, PARK-003", "no smoking"),
+            ("What are the rules in Burnham Park?", "FAQ answer, PARK-003", "no smoking"),
+            ("What are the fees for using Burnham Park?",
+             "Environment Code, Article 7, Section 31", "Burnham Park Reservation"),
+            ("Where is Burnham Park?", "FAQ answer, PARK-001", "heart of downtown"),
+            ("Why are Baguio's watersheds protected?",
+             "Environment Code, Article 4, Section 5", "protect or improve"),
+        ]
+        for question, source, evidence in cases:
+            with self.subTest(question=question):
+                answer = bot.ask(question)
+                self.assertTrue(answer.found, question)
+                self.assertEqual(answer.entries[0].source, source)
+                self.assertIn(evidence.lower(), answer.entries[0].text.lower())
 
     def test_park_list_question_uses_a_source_list_not_an_overview_card(self):
         bot = Kordi(kb_path=Path(tempfile.mkdtemp()) / "kb.json", source_path=REAL)

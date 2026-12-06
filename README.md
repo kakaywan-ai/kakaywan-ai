@@ -4,7 +4,12 @@
 
 Project Kakaywán AI is a University of Baguio School of Information Technology project. Its assistant, **Kordi**, is intended to help users find information about Baguio City's environment, waste management, parks, trees, watersheds, and climate action.
 
-Kordi's dictionary chatbot uses local keyword retrieval (BM25) and FAQ trigger phrases to find a matching entry in `data/processed.txt`. It returns the stored answer text verbatim or a fallback when evidence is insufficient. This path does not use an LLM, embeddings, a vector database, or an external API.
+Kordi's dictionary chatbot uses local keyword retrieval (BM25), FAQ trigger phrases,
+and answer-intent/category evidence to find a matching entry in
+`data/processed.txt`. Topic relevance and the requested answer type both influence
+retrieval. It returns the stored answer text verbatim or a fallback when evidence
+is insufficient. This path does not use an LLM, embeddings, a vector database, or
+an external API.
 
 ## Project status
 
@@ -103,11 +108,15 @@ Open `http://127.0.0.1:8000` for the web app. Questions are matched locally;
 answers are copied from `processed.txt`, and unsupported questions receive the
 fallback. No package installation, model download, or external service is needed.
 
-Run the test suite with:
+Run the test suite and the expected-answer retrieval evaluation with:
 
 ```powershell
 python -m unittest discover -s tests -v
+python eval/run_eval.py
 ```
+
+The evaluation checks expected source tags and evidence text as well as whether a
+question is answerable. It uses only the local processed data.
 
 ## Team and role ownership
 
@@ -171,6 +180,12 @@ The frontend displays up to three `followups` as clickable questions. Each
 suggestion is checked against the local dictionary and uses the same lookup
 when clicked. The list is empty when no related, answerable question is available.
 
+Source details are hidden by default. To return source labels and local source
+line numbers, set `KORDI_SHOW_SOURCES=1` after confirming that showing those
+details is appropriate for the deployment. A source line in the processed file
+does not independently verify the accuracy or publication permission of its
+underlying document.
+
 Response when evidence is insufficient:
 
 ```json
@@ -182,7 +197,10 @@ Response when evidence is insufficient:
 }
 ```
 
-Set `grounded: true` only when the backend returns a matching entry from the processed source.
+For a single question, `grounded` is true only when the backend returns a matching
+entry from the processed source. For a message split into multiple questions,
+`grounded` is true only when every part has a retrieved entry; mixed grounded and
+fallback responses are marked false.
 
 ## Evaluation expectations
 

@@ -56,8 +56,8 @@ WASTE_ACTION_CUES = {
 LOCAL_WASTE_ACTION_CUES = {"collection", "collect", "pick", "point", "litter", "dump", "segregat"}
 RESIDENTIAL_WASTE_CUES = {"segregat", "storag"}
 DIRECT_RULE_CUES = re.compile(r"\b(?:prohibited|shall not|must not|only under|conditions when|unless)\b", re.I)
-LOCATION_CUES = {"locat", "situat", "address", "coordinat", "where"}
-PERMISSION_QUESTION = re.compile(r"\b(can|may|could)\s+(i|we|you|one|anyone)\b|\b(allowed|permitted|legal|illegal|prohibited|against the law)\b", re.I)
+LOCATION_CUES = {"locat", "situat", "address", "coordinat", "where", "downtown"}
+PERMISSION_QUESTION = re.compile(r"(?<!how )\b(can|may|could)\s+(i|we|you|one|anyone)\b|\b(allowed|permitted|legal|illegal|prohibited|against the law)\b", re.I)
 PERMISSION_CUES = {"prohibit", "unlawful", "penalti", "violat", "ban", "permit"}
 STUB_CHARS = 40         # passages shorter than this, or ending in a colon, are headings, not answers
 TABLE_FACTOR = 0.35
@@ -68,7 +68,7 @@ FAQ_MATCH_BONUS = 20.0  # an exact FAQ question should outrank unrelated source 
 FAQ_TRIGGER_BONUS = 4.0
 INTENTS = [   # words in the question -> the section that most likely holds the answer
     (PENALTIES, re.compile(r"\b(penalt\w*|fines?|fined|fees?|costs?|price|how much|charges?|pay|payment)\b", re.I)),
-    (RULES, re.compile(r"\b(rules?|prohibit\w*|permits?|allowed|bans?|banned|regulat\w*|requirements?|ordinances?|laws?|polic\w+|illegal|can i|may i|must)\b", re.I)),
+    (RULES, re.compile(r"\b(rules?|prohibit\w*|permits?|allowed|bans?|banned|regulat\w*|requirements?|ordinances?|laws?|polic\w+|illegal|must)\b", re.I)),
     (DUTIES, re.compile(r"\b(who|in charge|responsible|duties|duty|functions?|manages?|managed|office|committee|authority|mandate)\b", re.I)),
     (PROGRAMS, re.compile(r"\b(programs?|projects?|plans?|actions?|doing|initiatives?|activities|strateg\w+|objectives?)\b", re.I)),
     (HAZARDS, re.compile(r"\b(hazards?|floods?|landslides?|earthquakes?|risks?|vulnerab\w*|typhoons?|drought|disasters?)\b", re.I)),
@@ -188,6 +188,13 @@ class Kordi:
             self.trigger_phrases_by_topic[topic] = phrases
             for phrase in phrases:
                 self.trigger_phrase_topics.setdefault(phrase, set()).add(topic)
+        self.faq_intents_by_topic = {
+            topic: {
+                label for label, pattern in INTENTS
+                if pattern.search(self.faq_trigger_text(aliases))
+            }
+            for topic, aliases in self.aliases_by_topic.items()
+        }
         raw_tokens = [
             (tokenize(e.text, expand=True),
              tokenize(e.topic, expand=True)
@@ -200,7 +207,11 @@ class Kordi:
             heading = [self.norm(t) for t in heading]
             indexed.append([self.norm(t) for t in text_tokens] + heading * HEADING_WEIGHT)
             headings.append(heading)
-        self.index = BM25(indexed, headings)
+        document_ids = [
+            f"{entry.source}\0{' '.join(entry.text.split())}"
+            for entry in self.entries
+        ]
+        self.index = BM25(indexed, headings, document_ids=document_ids)
         self.defines = [bool(DEFINITION_CUES & set(tokens[:25])) for tokens in indexed]
         # Everything below comes from the dictionary itself; no word list is typed in.
         self._topic_cache: dict[str, set[str]] = {}
@@ -509,10 +520,16 @@ class Kordi:
         if contextual_followup:
             inherited = self.key_terms(self.query_terms(context))
             query = list(dict.fromkeys(query + sorted(inherited)))
-        asks_for_list = bool(LIST_QUESTION.match(question))
+        wanted = {label for label, rx in INTENTS if rx.search(question)}
+        asks_for_permission = bool(PERMISSION_QUESTION.search(question))
+        wants_rule = asks_for_permission
+        asks_for_list = bool(LIST_QUESTION.match(question)) and not bool(
+            wanted & {RULES, PENALTIES}
+        )
+        if asks_for_permission:
+            wanted.add(RULES)
         wants_definition = bool(DEFINITION_QUESTION.match(question)) and not asks_for_list
         asks_for_data = bool(DATA_QUESTION.search(question))
-        wants_rule = bool(PERMISSION_QUESTION.search(question))
         asks_for_how_to = bool(HOW_TO_QUESTION.match(question))
         asks_for_location = bool(LOCATION_QUESTION.match(question))
         asks_for_schedule = bool(SCHEDULE_QUESTION.search(question))
@@ -522,11 +539,16 @@ class Kordi:
         asks_for_residential_waste = bool(
             contextual_followup and "wast" in query and "residential" in query
         )
-        wanted = {label for label, rx in INTENTS if rx.search(question)}
         if asks_for_data:
             wanted.add(DATA)
         if wants_definition and not wanted:
             wanted.add(DESCRIPTION)
+        intent_words = {
+            self.norm(term)
+            for _, pattern in INTENTS
+            for match in pattern.finditer(question)
+            for term in tokenize(match.group(0))
+        }
 
         def adjusted(score: float, i: int) -> float:
             coverage = self.index.coverage(query, i)
@@ -535,8 +557,23 @@ class Kordi:
                 score += DEFINITION_BONUS
             if wants_rule:
                 score = score + RULE_BONUS if PERMISSION_CUES & set(self.index.docs[i]) else score * 0.7
-            if wanted and self.entries[i].category in wanted:
+            entry = self.entries[i]
+            intent_matches = {entry.category}
+            if entry.source.startswith("FAQ answer,"):
+                intent_matches.update(self.faq_intents_by_topic.get(entry.topic, set()))
+            if wanted and wanted & intent_matches:
                 score *= CATEGORY_FACTOR
+                if entry.source.startswith("FAQ answer,"):
+                    trigger_terms = {
+                        self.norm(term)
+                        for term in tokenize(self.faq_trigger_text(
+                            self.aliases_by_topic.get(entry.topic, "")
+                        ), expand=True)
+                    }
+                    if intent_words & trigger_terms:
+                        score += FAQ_MATCH_BONUS
+            elif wanted and entry.source.startswith("FAQ answer,"):
+                score *= 0.55
             text = self.entries[i].text.strip()
             lowered = text.lower()
             if asks_for_list and self.is_list_passage(text):
@@ -581,7 +618,12 @@ class Kordi:
                 score *= STUB_FACTOR          # a bare heading or list title is a poor answer
             return score
 
-        ranked = sorted(((adjusted(score, i), i) for score, i in self.index.rank(query, top=60)), reverse=True)
+        ranked = sorted(
+            ((adjusted(score, i), i) for score, i in self.index.rank(
+                query, top=100 if wanted and not asks_for_permission else 60
+            )),
+            reverse=True,
+        )
         hits = [
             self.entries[i]
             for score, i in ranked
@@ -608,9 +650,8 @@ class Kordi:
             hits = ruled + [h for h in hits if h not in ruled]
         # Words that only say what kind of answer is wanted ("who is in charge", "how much")
         # point to a section; they do not name the topic, so the topic check ignores them.
-        intent_words = {self.norm(t) for _, rx in INTENTS for m in rx.finditer(question) for t in tokenize(m.group(0))}
         gate_query = [t for t in query if t not in intent_words] or query
-        key = self.key_terms(gate_query) | self.key_terms(query)
+        key = self.key_terms(gate_query) or self.key_terms(query)
         top_score = {h.id: sc for sc, h in ((s_, self.entries[i]) for s_, i in ranked)}
 
         def trusted(h: Entry) -> bool:
@@ -630,11 +671,21 @@ class Kordi:
                     return False
             if asks_for_location and not faq_match and not self.has_direct_location_evidence(h.text, query):
                 return False
-            if wants_rule and not faq_match and h.category not in {RULES, PENALTIES}:
+            faq_rule_match = RULES in self.faq_intents_by_topic.get(h.topic, set())
+            if wants_rule and not faq_match and h.category not in {RULES, PENALTIES} and not faq_rule_match:
                 return False
             if asks_for_how_to and not faq_match and h.category == DESCRIPTION:
                 return False
             if faq_match:
+                return True
+            if asks_for_permission:
+                anchors = set(gate_query) & self.topic_words
+                if anchors and not anchors <= passage_terms:
+                    return False
+            entry_intents = {h.category}
+            if h.source.startswith("FAQ answer,"):
+                entry_intents.update(self.faq_intents_by_topic.get(h.topic, set()))
+            if wanted & entry_intents and key & passage_terms and cov >= MIN_COVERAGE:
                 return True
             if (asks_for_list and self.is_list_passage(h.text)
                     and key & passage_terms and cov >= MIN_COVERAGE):
