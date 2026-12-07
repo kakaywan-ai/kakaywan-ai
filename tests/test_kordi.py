@@ -248,6 +248,17 @@ class WebTests(unittest.TestCase):
     def setUpClass(cls):
         cls.bot = make_bot()
 
+    def test_web_launcher_opens_browser_when_requested(self):
+        with patch.object(web, "get_bot"), \
+                patch.object(web, "ThreadingHTTPServer") as server_factory, \
+                patch.object(web.webbrowser, "open", return_value=True) as open_browser:
+            server = server_factory.return_value
+            server.serve_forever.side_effect = KeyboardInterrupt
+            web.main(["--port", "8123", "--open-browser"])
+
+        open_browser.assert_called_once_with("http://127.0.0.1:8123")
+        server.server_close.assert_called_once()
+
     def test_reply_has_the_shape_the_frontend_expects(self):
         r = web.chat("What is a decibel?", self.bot)
         self.assertEqual(set(r), {"answer", "sources", "grounded", "followups"})

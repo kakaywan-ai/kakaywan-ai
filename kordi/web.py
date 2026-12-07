@@ -8,6 +8,8 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import sys
+import webbrowser
 from functools import lru_cache
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -147,10 +149,14 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Run Kordi with the frontend")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument("--open-browser", action="store_true")
     args = parser.parse_args(argv)
     get_bot()   # load the dictionary now so a missing file shows up immediately
     server = ThreadingHTTPServer((args.host, args.port), KordiRequestHandler)
-    print(f"Kordi is running at http://{args.host}:{args.port}  (press Ctrl+C to stop)")
+    url = f"http://{args.host}:{args.port}"
+    print(f"Kordi is running at {url}  (press Ctrl+C to stop)")
+    if (args.open_browser or getattr(sys, "frozen", False)) and not webbrowser.open(url):
+        print(f"Could not open a browser automatically. Visit {url}")
     try:
         server.serve_forever()
     except KeyboardInterrupt:

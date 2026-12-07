@@ -42,6 +42,32 @@ database service.
 | Frontend | Plain HTML, CSS, and JavaScript |
 | Testing | Python `unittest` and local HTTP tests |
 
+## Standalone Windows submission
+
+The prototype's `index.html` is not a standalone chatbot: it needs Kordi's local
+server for `/api/chat`. For a submission that can be launched without typing a
+command or installing Python on the recipient's computer, build the Windows
+package from a machine with Python 3.12:
+
+```powershell
+.\build-standalone.ps1
+```
+
+The script creates `dist/Kordi-Windows.zip`, containing the project source,
+`Kordi.exe`, and launch instructions. The executable starts the local server
+and opens the chat in the default browser. Keep its console window open while
+using Kordi. The ZIP includes `data/processed.txt`; include it only when
+redistribution has been approved for the intended recipient. Do not open the
+prototype HTML file directly to start the chat: it is only the interface and
+requires the local server to search the included data. If opened directly, it
+will explain that queries cannot be answered and point to the launch options.
+
+If Windows Smart App Control blocks the unsigned executable, do not disable the
+protection. Install Python 3.10 or later from python.org and double-click
+`Start Kordi.bat` in the extracted ZIP instead. This fallback runs the included
+source using Python. A standalone executable that Windows can verify requires
+a trusted code-signing certificate.
+
 ## Safety trigger lists
 
 The editable English and Tagalog safety keywords are in

@@ -1478,6 +1478,9 @@
     }
 
     async function requestAnswer(question, context) {
+      if (window.location.protocol === "file:") {
+        throw new Error("Queries cannot work when this HTML file is opened directly: it is only the interface and needs Kordi's local server to search the provided data. Extract the ZIP and open Kordi.exe, or Start Kordi.bat (requires Python 3.10+).");
+      }
       const response = await fetch("/api/chat", {
         method: "POST",
         headers: {"Content-Type":"application/json"},
